@@ -100,7 +100,9 @@ async function check(id: string) {
   try {
     const queries = [{ fields: ["topic", "title"], query: subscription.query }];
     if (subscription.channel) queries.push({ fields: ["channel"], query: subscription.channel });
-    const items = await queryContent(queries, 1000, { future: false });
+    // A partial result would record a baseline without the failed source and later
+    // report its whole backlog as new.
+    const items = await queryContent(queries, 1000, { future: false, requireComplete: true });
     if (!items)
       throw new Error("Die aktivierten Mediatheken konnten nicht vollständig abgefragt werden.");
     const hls = (await getSetting("download.enableHLS")) === "true";

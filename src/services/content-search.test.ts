@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/search/route";
-import { queryContent } from "./content-search";
+import { isPartialContent, queryContent } from "./content-search";
 import {
   fetchSearchResultsByString,
   fetchSearchResultsForRssSync,
@@ -154,4 +154,65 @@ it("preserves appended SRF candidates when a full upstream page contains duplica
   expect(candidates?.at(-1)?.channel).toBe("SRF");
   expect(await queryContent(queries, 2)).toHaveLength(2);
   expect(await queryContent(queries, 1)).toHaveLength(1);
+});
+
+describe("a failing source", () => {
+  const indexed = {
+    channel: "ARD",
+    topic: "Rundschau",
+    title: "Rundschau vom 1. Oktober",
+    description: "",
+    duration: 1800,
+    size: 0,
+    filmlisteTimestamp: 2_000_000_000,
+    url_video: "https://example.org/ard.mp4",
+    url_video_hd: "",
+    url_video_low: "",
+    url_website: "",
+  };
+  const queries = [{ fields: ["topic"], query: "Rundschau" }];
+
+  it("keeps MediathekView results when SRF fails and marks them as partial", async () => {
+    vi.mocked(queryMediathekView).mockResolvedValue([indexed]);
+    vi.mocked(searchVideos).mockRejectedValue(new Error("SRF show search failed"));
+    const results = await queryContent(queries, 50);
+    expect(results?.map((item) => item.channel)).toEqual(["ARD"]);
+    expect(isPartialContent(results!)).toBe(true);
+    const response = await GET(new NextRequest("http://localhost/api/search?q=Rundschau"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).results).toHaveLength(1);
+  });
+
+  it("keeps SRF results when MediathekView fails", async () => {
+    vi.mocked(queryMediathekView).mockResolvedValue(null);
+    const results = await queryContent(queries, 50);
+    expect(results?.map((item) => item.channel)).toEqual(["SRF"]);
+    expect(isPartialContent(results!)).toBe(true);
+  });
+
+  it("reports a failure when every enabled source fails or a complete result is required", async () => {
+    vi.mocked(queryMediathekView).mockResolvedValue([indexed]);
+    vi.mocked(searchVideos).mockRejectedValue(new Error("SRF show search failed"));
+    expect(await queryContent(queries, 50, { requireComplete: true })).toBeNull();
+    vi.mocked(queryMediathekView).mockResolvedValue(null);
+    expect(await queryContent(queries, 50)).toBeNull();
+    settings.set("provider.mediathekview.enabled", "false");
+    expect(await queryContent(queries, 50)).toBeNull();
+  });
+
+  it("does not mark complete results as partial", async () => {
+    vi.mocked(queryMediathekView).mockResolvedValue([indexed]);
+    expect(isPartialContent((await queryContent(queries, 50))!)).toBe(false);
+  });
+
+  it("serves partial Newznab results without caching them", async () => {
+    vi.mocked(queryMediathekView).mockResolvedValue([indexed]);
+    vi.mocked(searchVideos).mockRejectedValueOnce(new Error("SRF show search failed"));
+    const first = await fetchSearchResultsByString("Rundschau", null, 50, 0);
+    expect(first).toContain("ard.mp4");
+    expect(first).not.toContain("11111111-1111-4111-8111-111111111111");
+    const second = await fetchSearchResultsByString("Rundschau", null, 50, 0);
+    expect(second).toContain("ard.mp4");
+    expect(second).toContain("11111111-1111-4111-8111-111111111111");
+  });
 });

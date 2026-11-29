@@ -145,9 +145,11 @@ async function apiRequest<T>(
 // API Response Types
 // ============================================================================
 
-export interface SrgssrSearchResponse {
-  searchResultListMedia?: SrgssrMediaItem[];
-  SearchResultListMedia?: SrgssrMediaItem[];
+export interface SrgssrShow {
+  id: string;
+  title: string;
+  description?: string;
+  imageUrl?: string;
 }
 
 export interface SrgssrMediaItem {
@@ -252,22 +254,109 @@ function validateMediaItems(items: unknown, source: string): SrgssrMediaItem[] {
   return items;
 }
 
+const SHOW_ID = /^[a-zA-Z0-9-]+$/;
+// Every matching show costs one extra request against the API quota.
+const MAX_SEARCH_SHOWS = 3;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+function isShow(value: unknown): value is SrgssrShow {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    SHOW_ID.test(value.id) &&
+    typeof value.title === "string"
+  );
+}
+
 /**
- * Search for videos
+ * Search TV shows by title (operation "searchShowList").
+ */
+export async function searchShows(
+  query: string,
+  businessUnit: SrgssrBusinessUnit = "SRF",
+  pageSize: number = 10
+): Promise<SrgssrShow[]> {
+  const response = await apiRequest<Record<string, unknown>>(
+    `/tv_shows?bu=${businessUnit.toLowerCase()}&q=${encodeURIComponent(query)}&pageSize=${Math.max(1, Math.min(pageSize, 100))}`
+  );
+  if (!response) throw new Error("SRF show search failed");
+  // The API returns the integration layer key; the OpenAPI document names it differently.
+  const shows =
+    response.searchResultShowList ?? response.searchResultListShow ?? response.SearchResultListShow;
+  if (!Array.isArray(shows) || !shows.every(isShow)) throw new Error("Invalid SRF show response");
+  return shows;
+}
+
+/**
+ * Get the latest episodes of a show (operation "episodeComposition").
+ * Each episode lists its full-length video and its segments; only the
+ * full-length video is returned.
+ */
+export async function getShowEpisodes(
+  show: SrgssrShow,
+  businessUnit: SrgssrBusinessUnit = "SRF",
+  pageSize: number = 50
+): Promise<SrgssrMediaItem[]> {
+  const response = await apiRequest<Record<string, unknown>>(
+    `/latest_episodes/shows/${encodeURIComponent(show.id)}?bu=${businessUnit.toLowerCase()}&pageSize=${Math.max(1, Math.min(pageSize, 100))}`
+  );
+  if (!response) throw new Error("SRF show episodes failed");
+  const episodes =
+    response.episodeList ?? response.EpisodeComposition ?? response.episodeComposition;
+  if (!Array.isArray(episodes) || !episodes.every(isObject))
+    throw new Error("Invalid SRF show episodes response");
+  const parent = isShow(response.show) ? response.show : show;
+
+  return episodes.flatMap((episode) => {
+    const videos = validateMediaItems(episode.mediaList, "show episodes").filter(
+      (item) => item.mediaType === "VIDEO"
+    );
+    const media =
+      videos.find((item) => item.urn === episode.fullLengthUrn) ??
+      videos.reduce<SrgssrMediaItem | undefined>(
+        (longest, item) => (!longest || item.duration > longest.duration ? item : longest),
+        undefined
+      );
+    if (!media) return [];
+    return [
+      {
+        ...media,
+        show: media.show ?? parent,
+        episode:
+          media.episode ??
+          (typeof episode.id === "string" && typeof episode.title === "string"
+            ? {
+                id: episode.id,
+                title: episode.title,
+                publishedDate:
+                  typeof episode.publishedDate === "string" ? episode.publishedDate : undefined,
+              }
+            : undefined),
+      },
+    ];
+  });
+}
+
+/**
+ * Search for videos: find matching shows, then load their latest episodes.
+ * The Video API has no media search endpoint (`/search` answers 404).
  */
 export async function searchVideos(
   query: string,
   businessUnit: SrgssrBusinessUnit = "SRF",
   pageSize: number = 50
 ): Promise<SrgssrMediaItem[]> {
-  const encodedQuery = encodeURIComponent(query);
-  const response = await apiRequest<SrgssrSearchResponse>(
-    `/search?bu=${businessUnit.toLowerCase()}&q=${encodedQuery}&pageSize=${Math.max(1, Math.min(pageSize, 100))}`
+  const needle = query.trim().toLowerCase();
+  const shows = (await searchShows(query, businessUnit))
+    .filter((show) => show.title.toLowerCase().includes(needle))
+    .slice(0, MAX_SEARCH_SHOWS);
+  const episodes = await Promise.all(
+    shows.map((show) => getShowEpisodes(show, businessUnit, pageSize))
   );
-
-  if (!response) throw new Error("SRF search failed");
-  const items = response.searchResultListMedia ?? response.SearchResultListMedia;
-  return validateMediaItems(items, "search");
+  return episodes.flat().sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
 }
 
 /**

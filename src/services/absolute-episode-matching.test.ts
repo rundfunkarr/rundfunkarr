@@ -9,7 +9,7 @@ vi.mock("@/lib/settings", () => ({
   isSeriesUmlautStrippingEnabled: vi.fn(async () => false),
 }));
 vi.mock("./shows", () => ({ getShowInfoByTvdbId: vi.fn() }));
-vi.mock("./content-search", () => ({ queryContent: vi.fn() }));
+vi.mock("./content-search", () => ({ queryContent: vi.fn(), isPartialContent: () => false }));
 vi.mock("./rulesets", () => ({
   ensureRulesetsLoaded: vi.fn(),
   getRulesetsForTopic: vi.fn(),

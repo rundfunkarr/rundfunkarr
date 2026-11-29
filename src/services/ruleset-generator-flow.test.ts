@@ -16,7 +16,7 @@ const { queryContent, findFirst, findUnique, findMany, create } = vi.hoisted(() 
   create: vi.fn(),
 }));
 
-vi.mock("./content-search", () => ({ queryContent }));
+vi.mock("./content-search", () => ({ queryContent, isPartialContent: () => false }));
 vi.mock("@/lib/db", () => ({
   prisma: { generatedRuleset: { findFirst, findUnique, findMany, create } },
 }));

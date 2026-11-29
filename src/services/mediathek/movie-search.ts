@@ -2,7 +2,7 @@ import { mediaMetadata, releaseAudioTag } from "@/lib/media-metadata";
 import { isStreamingUrl } from "@/lib/stream-url";
 import { mediathekCache } from "@/lib/cache";
 import { getMinDurationSeconds } from "@/lib/settings";
-import { queryContent } from "../content-search";
+import { isPartialContent, queryContent } from "../content-search";
 import {
   generateMovieRssItems,
   convertItemsToRss,
@@ -62,13 +62,15 @@ export async function fetchMovieSearchResults(
     const results = await queryContent([{ fields: QUERY_FIELDS, query: searchTerm }], 500);
     if (results === null) return null;
     log.debug(`API returned ${results.length} results for "${searchTerm}"`);
-    mediathekCache.set(apiCacheKey, { results });
+    if (!isPartialContent(results)) mediathekCache.set(apiCacheKey, { results });
     return results;
   }
 
   // Fetch all search terms in parallel
   const resultsPerTerm = await Promise.all(searchTerms.map(fetchForTerm));
-  const hasFailedTerm = resultsPerTerm.some((results) => results === null);
+  const hasFailedTerm = resultsPerTerm.some(
+    (results) => results === null || isPartialContent(results)
+  );
 
   // Merge results, avoiding duplicates by URL
   const allResults: ApiResultItem[] = [];
@@ -168,6 +170,7 @@ export async function fetchMovieSearchByQuery(
   // Search Mediathek by query (without year)
   const apiCacheKey = `mediathekapi_movie_query_${cleanedQuery}`;
   let results: ApiResultItem[] | null;
+  let complete = true;
   const cachedApi = mediathekCache.get(apiCacheKey);
 
   if (cachedApi) {
@@ -180,13 +183,15 @@ export async function fetchMovieSearchByQuery(
       return serializeRss(getEmptyRssResult());
     }
     log.debug(`API returned ${results.length} results for movie query "${cleanedQuery}"`);
-    mediathekCache.set(apiCacheKey, { results });
+    // Partial results (one source failed) are served but neither cached nor reused.
+    complete = !isPartialContent(results);
+    if (complete) mediathekCache.set(apiCacheKey, { results });
   }
 
   if (results.length === 0) {
     log.debug(`No API response for movie query`);
     const response = serializeRss(getEmptyRssResult());
-    mediathekCache.set(cacheKey, { response });
+    if (complete) mediathekCache.set(cacheKey, { response });
     return response;
   }
 
@@ -204,7 +209,7 @@ export async function fetchMovieSearchByQuery(
   if (filteredResults.length === 0) {
     log.debug(`No movie results after filtering`);
     const response = serializeRss(getEmptyRssResult());
-    mediathekCache.set(cacheKey, { response });
+    if (complete) mediathekCache.set(cacheKey, { response });
     return response;
   }
 
@@ -307,6 +312,6 @@ export async function fetchMovieSearchByQuery(
   log.info(`Generated ${newznabItems.length} Newznab items for movie query (quality: ${quality})`);
 
   const response = convertItemsToRss(newznabItems, limit, offset);
-  mediathekCache.set(cacheKey, { response });
+  if (complete) mediathekCache.set(cacheKey, { response });
   return response;
 }

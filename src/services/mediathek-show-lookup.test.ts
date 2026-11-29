@@ -11,7 +11,7 @@ vi.mock("@/lib/settings", () => ({
   getMinDurationSeconds: vi.fn(async () => 0),
   isSeriesUmlautStrippingEnabled: vi.fn(async () => false),
 }));
-vi.mock("./content-search", () => ({ queryContent: vi.fn() }));
+vi.mock("./content-search", () => ({ queryContent: vi.fn(), isPartialContent: () => false }));
 vi.mock("./shows", () => ({ getShowInfoByTvdbId: vi.fn() }));
 vi.mock("./rulesets", () => ({
   ensureRulesetsLoaded: vi.fn(async () => undefined),

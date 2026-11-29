@@ -88,6 +88,11 @@ it("merkt den Altbestand vor und lädt nur später neue Treffer einmal herunter,
   await checkSubscription(sub.id);
   expect(await prisma.download.count()).toBe(0);
   expect((await prisma.subscriptionMatch.findFirst())?.state).toBe("baseline");
+  // A baseline without a failed source would later report its backlog as new.
+  expect(queryContent).toHaveBeenCalledWith(expect.anything(), 1000, {
+    future: false,
+    requireComplete: true,
+  });
   queryContent.mockResolvedValue([entry(1), entry(2)]);
   await checkSubscription(sub.id);
   await checkSubscription(sub.id);
