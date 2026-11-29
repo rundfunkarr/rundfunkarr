@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
       results: result.results.slice(offset, offset + PAGE_SIZE),
       total: result.results.length,
       limited: result.limited,
+      incomplete: result.incomplete,
       limit: SEARCH_LIMIT,
       hasMore: offset + PAGE_SIZE < result.results.length,
     });

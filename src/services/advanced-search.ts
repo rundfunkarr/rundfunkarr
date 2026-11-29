@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { queryContent } from "./content-search";
+import { isPartialContent, queryContent } from "./content-search";
 import { getCachedCategoriesForTopics, getCategoriesForTopics } from "./category";
 import { getSetting } from "@/lib/settings";
 import { isStreamingUrl, withStreamQuality } from "@/lib/stream-url";
@@ -39,6 +39,8 @@ interface SearchSnapshot {
   results: SearchResult[];
   expires: number;
   limited: boolean;
+  /** At least one enabled source failed; results come from the others. */
+  incomplete: boolean;
 }
 const shared = globalThis as typeof globalThis & {
   rundfunkarrSearches?: Map<string, SearchSnapshot>;
@@ -95,6 +97,7 @@ export async function advancedSearch(filters: SearchFilters) {
     results,
     expires: Date.now() + 5 * 60_000,
     limited: items.length >= SEARCH_LIMIT,
+    incomplete: isPartialContent(items),
   };
   snapshots.set(id, value);
   return { id, ...value };

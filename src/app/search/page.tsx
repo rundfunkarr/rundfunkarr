@@ -58,6 +58,7 @@ function SearchView() {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [limited, setLimited] = useState(false);
+  const [incomplete, setIncomplete] = useState(false);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -97,6 +98,7 @@ function SearchView() {
       setTotal(data.total);
       setHasMore(data.hasMore);
       setLimited(data.limited);
+      setIncomplete(data.incomplete === true);
       setSearched(true);
     } catch (e) {
       if (request === sequence.current)
@@ -351,6 +353,12 @@ function SearchView() {
             )}
           </CardHeader>
           <CardContent className="space-y-3">
+            {incomplete && (
+              <Notice tone="warn">
+                Nicht alle Quellen haben geantwortet. Die Ergebnisse können unvollständig sein; eine
+                erneute Suche fragt alle Quellen noch einmal ab.
+              </Notice>
+            )}
             {limited && (
               <Notice tone="warn">
                 Die Grenze von 1.000 Quelltreffern wurde erreicht. Bitte die Suche eingrenzen, um

@@ -10,13 +10,14 @@ import {
 } from "./advanced-search";
 import { manualDownload } from "./manual-download";
 import { isStreamingUrl, getStreamHeight } from "@/lib/stream-url";
-const { queryContent, addToQueue, getSetting, getVideoInfo } = vi.hoisted(() => ({
+const { queryContent, isPartialContent, addToQueue, getSetting, getVideoInfo } = vi.hoisted(() => ({
   queryContent: vi.fn(),
+  isPartialContent: vi.fn(() => false),
   addToQueue: vi.fn(),
   getSetting: vi.fn(),
   getVideoInfo: vi.fn(),
 }));
-vi.mock("./content-search", () => ({ queryContent }));
+vi.mock("./content-search", () => ({ queryContent, isPartialContent }));
 vi.mock("./download", () => ({ addToQueue }));
 vi.mock("./category", () => ({
   getCachedCategoriesForTopics: async () => new Map([["Wissen", "tv"]]),
@@ -107,6 +108,15 @@ it("meldet eine begrenzte Liste und verbirgt einen Quellausfall nicht als leere 
   expect((await GET(new NextRequest("http://localhost/api/search/advanced?q=Wissen"))).status).toBe(
     502
   );
+});
+it("meldet unvollständige Ergebnisse, wenn eine Quelle ausgefallen ist", async () => {
+  queryContent.mockResolvedValue([item(1)]);
+  isPartialContent.mockReturnValueOnce(true);
+  const response = await GET(new NextRequest("http://localhost/api/search/advanced?q=Wissen"));
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body).toMatchObject({ incomplete: true, total: 1 });
+  expect((await advancedSearch(searchFilters.parse({ q: "Wissen" }))).incomplete).toBe(false);
 });
 it("übernimmt nur gewählte Treffer, Qualität und Kategorie und meldet Teilfehler", async () => {
   queryContent.mockResolvedValue([item(1), item(2)]);
