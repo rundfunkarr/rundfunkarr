@@ -281,13 +281,13 @@ image: ghcr.io/rundfunkarr/rundfunkarr:nightly
 Für reproduzierbare Deployments kann statt `latest` auch eine feste Version verwendet werden:
 
 ```yaml
-image: ghcr.io/rundfunkarr/rundfunkarr:1.5.1
+image: ghcr.io/rundfunkarr/rundfunkarr:1.5.2
 ```
 
 Der Git-Tag-Alias mit `v`-Präfix ist ebenfalls verfügbar:
 
 ```bash
-docker pull ghcr.io/rundfunkarr/rundfunkarr:v1.5.1
+docker pull ghcr.io/rundfunkarr/rundfunkarr:v1.5.2
 ```
 
 Unten in der Seitenleiste und unter Einstellungen → System steht bei Release-Images die
