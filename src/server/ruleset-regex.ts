@@ -1,12 +1,51 @@
 import { Worker } from "node:worker_threads";
+import { createLogger } from "@/lib/logger";
 
-const EXECUTION_MS = 100;
-const QUEUE_WAIT_MS = 2_000;
-const MAX_PENDING = 64;
+const log = createLogger("Rulesets");
+
 const MAX_PATTERN_LENGTH = 4_096;
 const MAX_INPUT_LENGTH = 65_536;
-const COOLDOWN_MS = 60_000;
 const MAX_COOLDOWNS = 128;
+
+/** Time and queue bounds of the regex worker; slow hosts can raise them through the environment. */
+export interface RegexLimits {
+  executionMs: number;
+  queueWaitMs: number;
+  maxPending: number;
+  cooldownMs: number;
+}
+
+export const DEFAULT_REGEX_LIMITS: Readonly<RegexLimits> = {
+  executionMs: 100,
+  queueWaitMs: 2_000,
+  maxPending: 64,
+  cooldownMs: 60_000,
+};
+
+const LIMIT_VARIABLES: Record<keyof RegexLimits, [variable: string, min: number, max: number]> = {
+  executionMs: ["RULESET_REGEX_TIMEOUT_MS", 10, 10_000],
+  queueWaitMs: ["RULESET_REGEX_QUEUE_WAIT_MS", 100, 60_000],
+  maxPending: ["RULESET_REGEX_MAX_PENDING", 1, 1_024],
+  cooldownMs: ["RULESET_REGEX_COOLDOWN_MS", 0, 600_000],
+};
+
+/** Reads optional overrides; values outside the allowed range keep the default and log a warning. */
+export function regexLimitsFromEnv(
+  env: Record<string, string | undefined> = process.env
+): RegexLimits {
+  const limits: RegexLimits = { ...DEFAULT_REGEX_LIMITS };
+  for (const [key, [variable, min, max]] of Object.entries(LIMIT_VARIABLES) as [
+    keyof RegexLimits,
+    [string, number, number],
+  ][]) {
+    const raw = env[variable]?.trim();
+    if (!raw) continue;
+    const value = Number(raw);
+    if (Number.isInteger(value) && value >= min && value <= max) limits[key] = value;
+    else log.warn(`${variable}=${raw} ignored; allowed: integer from ${min} to ${max}`);
+  }
+  return limits;
+}
 
 type Mode = "test" | "first" | "last";
 type Results = { test: boolean; first: string | null; last: string | null };
@@ -76,6 +115,8 @@ interface Job {
 
 /** Serial execution bounds CPU use; queue and input limits bound retained data. */
 export class RulesetRegexExecutor {
+  constructor(private readonly limits: Readonly<RegexLimits> = DEFAULT_REGEX_LIMITS) {}
+
   private worker?: Worker;
   private ready = false;
   private startupTimer?: ReturnType<typeof setTimeout>;
@@ -91,7 +132,7 @@ export class RulesetRegexExecutor {
     if (pattern.length > MAX_PATTERN_LENGTH || value.length > MAX_INPUT_LENGTH)
       return Promise.reject(new RulesetRegexError("too-large"));
     if (this.isCoolingDown(pattern)) return Promise.reject(new RulesetRegexError("timeout"));
-    if (this.queue.length + Number(Boolean(this.active)) >= MAX_PENDING)
+    if (this.queue.length + Number(Boolean(this.active)) >= this.limits.maxPending)
       return Promise.reject(new RulesetRegexError("busy"));
 
     return new Promise<Results[M]>((resolve, reject) => {
@@ -106,7 +147,7 @@ export class RulesetRegexExecutor {
       job.timer = setTimeout(() => {
         this.queue = this.queue.filter((pending) => pending !== job);
         reject(new RulesetRegexError("busy"));
-      }, QUEUE_WAIT_MS);
+      }, this.limits.queueWaitMs);
       this.queue.push(job);
       this.drain();
     });
@@ -129,7 +170,7 @@ export class RulesetRegexExecutor {
         resourceLimits: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 },
       });
       this.worker = worker;
-      this.startupTimer = setTimeout(() => this.stop("unavailable"), QUEUE_WAIT_MS);
+      this.startupTimer = setTimeout(() => this.stop("unavailable"), this.limits.queueWaitMs);
       worker.on("message", (message) => {
         if (this.worker !== worker) return;
         if (message.ready) {
@@ -181,7 +222,7 @@ export class RulesetRegexExecutor {
     }
     this.active = job;
     this.worker.ref();
-    job.timer = setTimeout(() => this.stop("timeout"), EXECUTION_MS);
+    job.timer = setTimeout(() => this.stop("timeout"), this.limits.executionMs);
     try {
       this.worker.postMessage({
         id: job.id,
@@ -204,7 +245,7 @@ export class RulesetRegexExecutor {
       this.active = undefined;
       clearTimeout(job.timer);
       if (code === "timeout") {
-        this.cooldowns.set(job.pattern, Date.now() + COOLDOWN_MS);
+        this.cooldowns.set(job.pattern, Date.now() + this.limits.cooldownMs);
         if (this.cooldowns.size > MAX_COOLDOWNS)
           this.cooldowns.delete(this.cooldowns.keys().next().value!);
       }
@@ -239,6 +280,6 @@ export class RulesetRegexExecutor {
 
 // Share one worker across routes and development reloads instead of one per request.
 const globalForRegex = globalThis as typeof globalThis & { rulesetRegex?: RulesetRegexExecutor };
-const executor = (globalForRegex.rulesetRegex ??= new RulesetRegexExecutor());
+const executor = (globalForRegex.rulesetRegex ??= new RulesetRegexExecutor(regexLimitsFromEnv()));
 export const runRulesetRegex = <M extends Mode>(mode: M, pattern: string, value: string) =>
   executor.evaluate(mode, pattern, value);

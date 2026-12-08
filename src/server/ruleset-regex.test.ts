@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { RulesetRegexExecutor } from "./ruleset-regex";
+import { DEFAULT_REGEX_LIMITS, RulesetRegexExecutor, regexLimitsFromEnv } from "./ruleset-regex";
 
 let executor: RulesetRegexExecutor;
 beforeEach(() => {
@@ -119,5 +119,45 @@ describe("bounded ruleset regex execution", () => {
     await expect(executor.evaluate("test", "ok", "ok")).rejects.toMatchObject({
       code: "unavailable",
     });
+  });
+});
+
+describe("configurable regex limits", () => {
+  it("keeps the defaults without overrides and for invalid values", () => {
+    expect(regexLimitsFromEnv({})).toEqual(DEFAULT_REGEX_LIMITS);
+    expect(
+      regexLimitsFromEnv({
+        RULESET_REGEX_TIMEOUT_MS: "abc",
+        RULESET_REGEX_QUEUE_WAIT_MS: "5",
+        RULESET_REGEX_MAX_PENDING: "1.5",
+        RULESET_REGEX_COOLDOWN_MS: "-1",
+      })
+    ).toEqual(DEFAULT_REGEX_LIMITS);
+  });
+
+  it("applies valid overrides for slow hosts", () => {
+    expect(
+      regexLimitsFromEnv({
+        RULESET_REGEX_TIMEOUT_MS: " 2000 ",
+        RULESET_REGEX_QUEUE_WAIT_MS: "30000",
+        RULESET_REGEX_MAX_PENDING: "512",
+        RULESET_REGEX_COOLDOWN_MS: "5000",
+      })
+    ).toEqual({ executionMs: 2_000, queueWaitMs: 30_000, maxPending: 512, cooldownMs: 5_000 });
+  });
+
+  it("uses the limits given to an executor", async () => {
+    const small = new RulesetRegexExecutor({ ...DEFAULT_REGEX_LIMITS, maxPending: 1 });
+    try {
+      await small.evaluate("test", "ready", "ready");
+      const results = await Promise.allSettled([
+        small.evaluate("test", "^ok$", "ok"),
+        small.evaluate("test", "^ok$", "ok"),
+      ]);
+      expect(results[0]).toEqual({ status: "fulfilled", value: true });
+      expect(results[1]).toMatchObject({ status: "rejected", reason: { code: "busy" } });
+    } finally {
+      await small.close();
+    }
   });
 });
