@@ -51,6 +51,21 @@ describe("bounded ruleset regex execution", () => {
     }
   );
 
+  it("keeps a finished result when the main thread was blocked past the time limit", async () => {
+    await executor.evaluate("test", "ready", "ready");
+    let result!: Promise<boolean>;
+    // Blocking inside setImmediate lets the timer phase run before the reply is dispatched.
+    await new Promise<void>((resolve) =>
+      setImmediate(() => {
+        result = executor.evaluate("test", "^S\\d+E\\d+$", "S01E02");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+        resolve();
+      })
+    );
+    await expect(result).resolves.toBe(true);
+    await expect(executor.evaluate("test", "^S\\d+E\\d+$", "S01E02")).resolves.toBe(true);
+  });
+
   it("temporarily rejects a timed-out pattern, including copies already queued", async () => {
     const results = await Promise.allSettled([
       executor.evaluate("test", "^(a+)+$", "a".repeat(32) + "!"),

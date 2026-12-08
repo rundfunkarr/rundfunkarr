@@ -1,4 +1,9 @@
-import { Worker } from "node:worker_threads";
+import {
+  MessageChannel,
+  type MessagePort,
+  Worker,
+  receiveMessageOnPort,
+} from "node:worker_threads";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("Rulesets");
@@ -78,8 +83,9 @@ export function isRulesetRegexError(error: unknown): error is RulesetRegexError 
 // A self-contained source keeps this worker usable in Next's standalone build.
 // Patterns and input are always message data, never interpolated into executable code.
 const WORKER_SOURCE = `
-const { parentPort } = require("node:worker_threads");
-parentPort.on("message", ({ id, mode, pattern, value }) => {
+const { workerData } = require("node:worker_threads");
+const port = workerData.port;
+port.on("message", ({ id, mode, pattern, value }) => {
   try {
     const regex = new RegExp(pattern);
     let result;
@@ -91,16 +97,16 @@ parentPort.on("message", ({ id, mode, pattern, value }) => {
         ? (match && match.length > 1 ? match[1] ?? null : null)
         : (match ? match[match.length - 1] ?? "" : null);
     }
-    parentPort.postMessage({ id, result });
+    port.postMessage({ id, result });
   } catch (error) {
     if (error instanceof SyntaxError) {
-      parentPort.postMessage({ id, result: mode === "test" ? false : null });
+      port.postMessage({ id, result: mode === "test" ? false : null });
     } else {
-      parentPort.postMessage({ id, failed: true });
+      port.postMessage({ id, failed: true });
     }
   }
 });
-parentPort.postMessage({ ready: true });
+port.postMessage({ ready: true });
 `;
 
 interface Job {
@@ -113,11 +119,14 @@ interface Job {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+type Reply = { ready?: boolean; id?: number; result?: Result; failed?: boolean };
+
 /** Serial execution bounds CPU use; queue and input limits bound retained data. */
 export class RulesetRegexExecutor {
   constructor(private readonly limits: Readonly<RegexLimits> = DEFAULT_REGEX_LIMITS) {}
 
   private worker?: Worker;
+  private port?: MessagePort;
   private ready = false;
   private startupTimer?: ReturnType<typeof setTimeout>;
   private stopping?: Promise<void>;
@@ -163,32 +172,21 @@ export class RulesetRegexExecutor {
 
   private start(): void {
     try {
+      // Replies use their own port so an expired timer can still collect one that already arrived.
+      const { port1: port, port2 } = new MessageChannel();
       const worker = new Worker(WORKER_SOURCE, {
         eval: true,
+        workerData: { port: port2 },
+        transferList: [port2],
         execArgv: [],
         env: {},
         resourceLimits: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 },
       });
       this.worker = worker;
+      this.port = port;
       this.startupTimer = setTimeout(() => this.stop("unavailable"), this.limits.queueWaitMs);
-      worker.on("message", (message) => {
-        if (this.worker !== worker) return;
-        if (message.ready) {
-          clearTimeout(this.startupTimer);
-          this.ready = true;
-          this.drain();
-          return;
-        }
-        const job = this.active;
-        if (!job || message.id !== job.id) return;
-        if (message.failed) {
-          this.stop("unavailable");
-          return;
-        }
-        clearTimeout(job.timer);
-        this.active = undefined;
-        job.resolve(message.result);
-        this.drain();
+      port.on("message", (message: Reply) => {
+        if (this.port === port) this.receive(message);
       });
       worker.on("error", () => {
         if (this.worker === worker) this.stop("unavailable");
@@ -201,10 +199,30 @@ export class RulesetRegexExecutor {
     }
   }
 
+  private receive(message: Reply): void {
+    if (message.ready) {
+      clearTimeout(this.startupTimer);
+      this.ready = true;
+      this.drain();
+      return;
+    }
+    const job = this.active;
+    if (!job || message.id !== job.id) return;
+    if (message.failed) {
+      this.stop("unavailable");
+      return;
+    }
+    clearTimeout(job.timer);
+    this.active = undefined;
+    job.resolve(message.result as Result);
+    this.drain();
+  }
+
   private drain(): void {
     if (this.closed || this.stopping || this.active) return;
     if (!this.queue.length) {
       this.worker?.unref();
+      this.port?.unref();
       return;
     }
     if (!this.worker) {
@@ -222,9 +240,16 @@ export class RulesetRegexExecutor {
     }
     this.active = job;
     this.worker.ref();
-    job.timer = setTimeout(() => this.stop("timeout"), this.limits.executionMs);
+    const port = this.port!;
+    port.ref();
+    job.timer = setTimeout(() => {
+      // A blocked main thread can run this timer before it dispatches a reply that already arrived.
+      const reply = receiveMessageOnPort(port);
+      if (reply) this.receive(reply.message);
+      if (this.active === job) this.stop("timeout");
+    }, this.limits.executionMs);
     try {
-      this.worker.postMessage({
+      port.postMessage({
         id: job.id,
         mode: job.mode,
         pattern: job.pattern,
@@ -238,6 +263,8 @@ export class RulesetRegexExecutor {
   private stop(code: ErrorCode): void {
     const worker = this.worker;
     this.worker = undefined;
+    this.port?.close();
+    this.port = undefined;
     this.ready = false;
     clearTimeout(this.startupTimer);
     if (this.active) {
