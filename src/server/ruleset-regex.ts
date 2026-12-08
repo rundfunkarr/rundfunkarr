@@ -1,12 +1,56 @@
-import { Worker } from "node:worker_threads";
+import {
+  MessageChannel,
+  type MessagePort,
+  Worker,
+  receiveMessageOnPort,
+} from "node:worker_threads";
+import { createLogger } from "@/lib/logger";
 
-const EXECUTION_MS = 100;
-const QUEUE_WAIT_MS = 2_000;
-const MAX_PENDING = 64;
+const log = createLogger("Rulesets");
+
 const MAX_PATTERN_LENGTH = 4_096;
 const MAX_INPUT_LENGTH = 65_536;
-const COOLDOWN_MS = 60_000;
 const MAX_COOLDOWNS = 128;
+
+/** Time and queue bounds of the regex worker; slow hosts can raise them through the environment. */
+export interface RegexLimits {
+  executionMs: number;
+  queueWaitMs: number;
+  maxPending: number;
+  cooldownMs: number;
+}
+
+export const DEFAULT_REGEX_LIMITS: Readonly<RegexLimits> = {
+  executionMs: 100,
+  queueWaitMs: 2_000,
+  maxPending: 64,
+  cooldownMs: 60_000,
+};
+
+const LIMIT_VARIABLES: Record<keyof RegexLimits, [variable: string, min: number, max: number]> = {
+  executionMs: ["RULESET_REGEX_TIMEOUT_MS", 10, 10_000],
+  queueWaitMs: ["RULESET_REGEX_QUEUE_WAIT_MS", 100, 60_000],
+  maxPending: ["RULESET_REGEX_MAX_PENDING", 1, 1_024],
+  cooldownMs: ["RULESET_REGEX_COOLDOWN_MS", 0, 600_000],
+};
+
+/** Reads optional overrides; values outside the allowed range keep the default and log a warning. */
+export function regexLimitsFromEnv(
+  env: Record<string, string | undefined> = process.env
+): RegexLimits {
+  const limits: RegexLimits = { ...DEFAULT_REGEX_LIMITS };
+  for (const [key, [variable, min, max]] of Object.entries(LIMIT_VARIABLES) as [
+    keyof RegexLimits,
+    [string, number, number],
+  ][]) {
+    const raw = env[variable]?.trim();
+    if (!raw) continue;
+    const value = Number(raw);
+    if (Number.isInteger(value) && value >= min && value <= max) limits[key] = value;
+    else log.warn(`${variable}=${raw} ignored; allowed: integer from ${min} to ${max}`);
+  }
+  return limits;
+}
 
 type Mode = "test" | "first" | "last";
 type Results = { test: boolean; first: string | null; last: string | null };
@@ -39,8 +83,10 @@ export function isRulesetRegexError(error: unknown): error is RulesetRegexError 
 // A self-contained source keeps this worker usable in Next's standalone build.
 // Patterns and input are always message data, never interpolated into executable code.
 const WORKER_SOURCE = `
-const { parentPort } = require("node:worker_threads");
-parentPort.on("message", ({ id, mode, pattern, value }) => {
+const { workerData } = require("node:worker_threads");
+const port = workerData.port;
+port.on("message", ({ id, mode, pattern, value }) => {
+  const started = performance.now();
   try {
     const regex = new RegExp(pattern);
     let result;
@@ -52,16 +98,16 @@ parentPort.on("message", ({ id, mode, pattern, value }) => {
         ? (match && match.length > 1 ? match[1] ?? null : null)
         : (match ? match[match.length - 1] ?? "" : null);
     }
-    parentPort.postMessage({ id, result });
+    port.postMessage({ id, result, ms: performance.now() - started });
   } catch (error) {
     if (error instanceof SyntaxError) {
-      parentPort.postMessage({ id, result: mode === "test" ? false : null });
+      port.postMessage({ id, result: mode === "test" ? false : null });
     } else {
-      parentPort.postMessage({ id, failed: true });
+      port.postMessage({ id, failed: true });
     }
   }
 });
-parentPort.postMessage({ ready: true });
+port.postMessage({ ready: true });
 `;
 
 interface Job {
@@ -74,9 +120,14 @@ interface Job {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+type Reply = { ready?: boolean; id?: number; result?: Result; failed?: boolean; ms?: number };
+
 /** Serial execution bounds CPU use; queue and input limits bound retained data. */
 export class RulesetRegexExecutor {
+  constructor(private readonly limits: Readonly<RegexLimits> = DEFAULT_REGEX_LIMITS) {}
+
   private worker?: Worker;
+  private port?: MessagePort;
   private ready = false;
   private startupTimer?: ReturnType<typeof setTimeout>;
   private stopping?: Promise<void>;
@@ -91,7 +142,7 @@ export class RulesetRegexExecutor {
     if (pattern.length > MAX_PATTERN_LENGTH || value.length > MAX_INPUT_LENGTH)
       return Promise.reject(new RulesetRegexError("too-large"));
     if (this.isCoolingDown(pattern)) return Promise.reject(new RulesetRegexError("timeout"));
-    if (this.queue.length + Number(Boolean(this.active)) >= MAX_PENDING)
+    if (this.queue.length + Number(Boolean(this.active)) >= this.limits.maxPending)
       return Promise.reject(new RulesetRegexError("busy"));
 
     return new Promise<Results[M]>((resolve, reject) => {
@@ -106,7 +157,7 @@ export class RulesetRegexExecutor {
       job.timer = setTimeout(() => {
         this.queue = this.queue.filter((pending) => pending !== job);
         reject(new RulesetRegexError("busy"));
-      }, QUEUE_WAIT_MS);
+      }, this.limits.queueWaitMs);
       this.queue.push(job);
       this.drain();
     });
@@ -122,32 +173,21 @@ export class RulesetRegexExecutor {
 
   private start(): void {
     try {
+      // Replies use their own port so an expired timer can still collect one that already arrived.
+      const { port1: port, port2 } = new MessageChannel();
       const worker = new Worker(WORKER_SOURCE, {
         eval: true,
+        workerData: { port: port2 },
+        transferList: [port2],
         execArgv: [],
         env: {},
         resourceLimits: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 },
       });
       this.worker = worker;
-      this.startupTimer = setTimeout(() => this.stop("unavailable"), QUEUE_WAIT_MS);
-      worker.on("message", (message) => {
-        if (this.worker !== worker) return;
-        if (message.ready) {
-          clearTimeout(this.startupTimer);
-          this.ready = true;
-          this.drain();
-          return;
-        }
-        const job = this.active;
-        if (!job || message.id !== job.id) return;
-        if (message.failed) {
-          this.stop("unavailable");
-          return;
-        }
-        clearTimeout(job.timer);
-        this.active = undefined;
-        job.resolve(message.result);
-        this.drain();
+      this.port = port;
+      this.startupTimer = setTimeout(() => this.stop("unavailable"), this.limits.queueWaitMs);
+      port.on("message", (message: Reply) => {
+        if (this.port === port) this.receive(message);
       });
       worker.on("error", () => {
         if (this.worker === worker) this.stop("unavailable");
@@ -160,10 +200,42 @@ export class RulesetRegexExecutor {
     }
   }
 
+  private receive(message: Reply): void {
+    if (message.ready) {
+      clearTimeout(this.startupTimer);
+      this.ready = true;
+      this.drain();
+      return;
+    }
+    const job = this.active;
+    if (!job || message.id !== job.id) return;
+    if (message.failed) {
+      this.stop("unavailable");
+      return;
+    }
+    clearTimeout(job.timer);
+    this.active = undefined;
+    // A blocked main thread may delay the reply, but the expression itself must stay within the limit.
+    if ((message.ms ?? 0) > this.limits.executionMs) {
+      this.coolDown(job.pattern);
+      job.reject(new RulesetRegexError("timeout"));
+    } else {
+      job.resolve(message.result as Result);
+    }
+    this.drain();
+  }
+
+  private coolDown(pattern: string): void {
+    this.cooldowns.set(pattern, Date.now() + this.limits.cooldownMs);
+    if (this.cooldowns.size > MAX_COOLDOWNS)
+      this.cooldowns.delete(this.cooldowns.keys().next().value!);
+  }
+
   private drain(): void {
     if (this.closed || this.stopping || this.active) return;
     if (!this.queue.length) {
       this.worker?.unref();
+      this.port?.unref();
       return;
     }
     if (!this.worker) {
@@ -181,9 +253,16 @@ export class RulesetRegexExecutor {
     }
     this.active = job;
     this.worker.ref();
-    job.timer = setTimeout(() => this.stop("timeout"), EXECUTION_MS);
+    const port = this.port!;
+    port.ref();
+    job.timer = setTimeout(() => {
+      // A blocked main thread can run this timer before it dispatches a reply that already arrived.
+      const reply = receiveMessageOnPort(port);
+      if (reply) this.receive(reply.message);
+      if (this.active === job) this.stop("timeout");
+    }, this.limits.executionMs);
     try {
-      this.worker.postMessage({
+      port.postMessage({
         id: job.id,
         mode: job.mode,
         pattern: job.pattern,
@@ -197,17 +276,15 @@ export class RulesetRegexExecutor {
   private stop(code: ErrorCode): void {
     const worker = this.worker;
     this.worker = undefined;
+    this.port?.close();
+    this.port = undefined;
     this.ready = false;
     clearTimeout(this.startupTimer);
     if (this.active) {
       const job = this.active;
       this.active = undefined;
       clearTimeout(job.timer);
-      if (code === "timeout") {
-        this.cooldowns.set(job.pattern, Date.now() + COOLDOWN_MS);
-        if (this.cooldowns.size > MAX_COOLDOWNS)
-          this.cooldowns.delete(this.cooldowns.keys().next().value!);
-      }
+      if (code === "timeout") this.coolDown(job.pattern);
       job.reject(new RulesetRegexError(code));
     }
     if (code !== "timeout") {
@@ -239,6 +316,6 @@ export class RulesetRegexExecutor {
 
 // Share one worker across routes and development reloads instead of one per request.
 const globalForRegex = globalThis as typeof globalThis & { rulesetRegex?: RulesetRegexExecutor };
-const executor = (globalForRegex.rulesetRegex ??= new RulesetRegexExecutor());
+const executor = (globalForRegex.rulesetRegex ??= new RulesetRegexExecutor(regexLimitsFromEnv()));
 export const runRulesetRegex = <M extends Mode>(mode: M, pattern: string, value: string) =>
   executor.evaluate(mode, pattern, value);
