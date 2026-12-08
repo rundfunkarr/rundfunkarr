@@ -155,11 +155,12 @@ describe("matchMovieItems – title", () => {
       makeBroadcast("Spielfilm", "Der General - Spielfilm, USA 1926", 70),
       makeBroadcast("Filme", "Der General (Originalton)", 70),
       makeBroadcast("Filme", "Der General (AD)", 70),
+      makeBroadcast("Filme", "Der General (DGS)", 70),
     ];
 
     const matches = await matchMovieItems(items, theGeneral, 0);
-    expect(matches.map((match) => match.titleMatch)).toEqual(Array(5).fill("exact"));
-    expect(await matchedTitles(items, makeMovie("Der General", null))).toHaveLength(5);
+    expect(matches.map((match) => match.titleMatch)).toEqual(Array(6).fill("exact"));
+    expect(await matchedTitles(items, makeMovie("Der General", null))).toHaveLength(6);
   });
 
   it("requires a runtime within the tolerance for other title parts", async () => {
