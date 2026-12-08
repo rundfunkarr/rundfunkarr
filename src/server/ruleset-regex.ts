@@ -86,6 +86,7 @@ const WORKER_SOURCE = `
 const { workerData } = require("node:worker_threads");
 const port = workerData.port;
 port.on("message", ({ id, mode, pattern, value }) => {
+  const started = performance.now();
   try {
     const regex = new RegExp(pattern);
     let result;
@@ -97,7 +98,7 @@ port.on("message", ({ id, mode, pattern, value }) => {
         ? (match && match.length > 1 ? match[1] ?? null : null)
         : (match ? match[match.length - 1] ?? "" : null);
     }
-    port.postMessage({ id, result });
+    port.postMessage({ id, result, ms: performance.now() - started });
   } catch (error) {
     if (error instanceof SyntaxError) {
       port.postMessage({ id, result: mode === "test" ? false : null });
@@ -119,7 +120,7 @@ interface Job {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-type Reply = { ready?: boolean; id?: number; result?: Result; failed?: boolean };
+type Reply = { ready?: boolean; id?: number; result?: Result; failed?: boolean; ms?: number };
 
 /** Serial execution bounds CPU use; queue and input limits bound retained data. */
 export class RulesetRegexExecutor {
@@ -214,8 +215,20 @@ export class RulesetRegexExecutor {
     }
     clearTimeout(job.timer);
     this.active = undefined;
-    job.resolve(message.result as Result);
+    // A blocked main thread may delay the reply, but the expression itself must stay within the limit.
+    if ((message.ms ?? 0) > this.limits.executionMs) {
+      this.coolDown(job.pattern);
+      job.reject(new RulesetRegexError("timeout"));
+    } else {
+      job.resolve(message.result as Result);
+    }
     this.drain();
+  }
+
+  private coolDown(pattern: string): void {
+    this.cooldowns.set(pattern, Date.now() + this.limits.cooldownMs);
+    if (this.cooldowns.size > MAX_COOLDOWNS)
+      this.cooldowns.delete(this.cooldowns.keys().next().value!);
   }
 
   private drain(): void {
@@ -271,11 +284,7 @@ export class RulesetRegexExecutor {
       const job = this.active;
       this.active = undefined;
       clearTimeout(job.timer);
-      if (code === "timeout") {
-        this.cooldowns.set(job.pattern, Date.now() + this.limits.cooldownMs);
-        if (this.cooldowns.size > MAX_COOLDOWNS)
-          this.cooldowns.delete(this.cooldowns.keys().next().value!);
-      }
+      if (code === "timeout") this.coolDown(job.pattern);
       job.reject(new RulesetRegexError(code));
     }
     if (code !== "timeout") {

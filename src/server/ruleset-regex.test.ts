@@ -9,6 +9,17 @@ afterEach(async () => {
   await executor.close();
 });
 
+// Blocking inside setImmediate lets the timer phase run before the worker's reply is dispatched.
+function evaluateWhileBlocked<T>(start: () => Promise<T>, ms: number) {
+  return new Promise<{ result: Promise<T> }>((resolve) =>
+    setImmediate(() => {
+      const result = start();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      resolve({ result });
+    })
+  );
+}
+
 describe("bounded ruleset regex execution", () => {
   it("preserves JavaScript lookarounds and backreferences", async () => {
     expect(await executor.evaluate("test", "(?<=prefix:)(\\w+)-\\1$", "prefix:ab-ab")).toBe(true);
@@ -53,17 +64,30 @@ describe("bounded ruleset regex execution", () => {
 
   it("keeps a finished result when the main thread was blocked past the time limit", async () => {
     await executor.evaluate("test", "ready", "ready");
-    let result!: Promise<boolean>;
-    // Blocking inside setImmediate lets the timer phase run before the reply is dispatched.
-    await new Promise<void>((resolve) =>
-      setImmediate(() => {
-        result = executor.evaluate("test", "^S\\d+E\\d+$", "S01E02");
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
-        resolve();
-      })
+    const { result } = await evaluateWhileBlocked(
+      () => executor.evaluate("test", "^S\\d+E\\d+$", "S01E02"),
+      300
     );
     await expect(result).resolves.toBe(true);
     await expect(executor.evaluate("test", "^S\\d+E\\d+$", "S01E02")).resolves.toBe(true);
+  });
+
+  it("still times out an expression that ran past the limit when its reply was delayed", async () => {
+    const strict = new RulesetRegexExecutor({ ...DEFAULT_REGEX_LIMITS, executionMs: 10 });
+    try {
+      await strict.evaluate("test", "ready", "ready");
+      // The backtracking takes longer than 10 ms but finishes while the main thread is blocked.
+      const { result } = await evaluateWhileBlocked(
+        () => strict.evaluate("test", "^(a+)+$", "a".repeat(20) + "!"),
+        1_000
+      );
+      await expect(result).rejects.toMatchObject({ code: "timeout" });
+      await expect(strict.evaluate("test", "^(a+)+$", "a")).rejects.toMatchObject({
+        code: "timeout",
+      });
+    } finally {
+      await strict.close();
+    }
   });
 
   it("temporarily rejects a timed-out pattern, including copies already queued", async () => {
