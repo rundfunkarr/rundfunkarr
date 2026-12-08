@@ -68,4 +68,12 @@ describe("Fassungen und NZB-Metadaten", () => {
     expect(matchesAudioVariant("Die Reise (Hörfassung)", "standard")).toBe(false);
     expect(matchesAudioVariant("Die Reise (Audiodeskription)", "description")).toBe(true);
   });
+  it("kennzeichnet Fassungen mit Gebärdensprache und filtert sie aus der Standardfassung", () => {
+    expect(releaseAudioTag("4 Finger (Gebärdensprache)")).toBe("GERMAN.DGS");
+    expect(releaseAudioTag("4 Finger (DGS)")).toBe("GERMAN.DGS");
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "standard")).toBe(false);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "signLanguage")).toBe(true);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "all")).toBe(true);
+    expect(matchesAudioVariant("4 Finger", "standard")).toBe(true);
+  });
 });

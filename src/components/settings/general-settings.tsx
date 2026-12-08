@@ -84,7 +84,7 @@ export function GeneralSettings({ form }: { form: SettingsForm }) {
           <Field
             label="Fassungen in Suche und Feed"
             htmlFor="audio-variant"
-            hint="Erkennt Fassungen anhand der Titelangaben. Die tatsächliche Audiosprache wird dabei nicht ermittelt. Vorhandene Sprachangaben bleiben beim Konvertieren erhalten. Im Release-Titel stehen Originalfassungen als ORIGINAL und Audiodeskriptionen als GERMAN.AD."
+            hint="Erkennt Fassungen anhand der Titelangaben. Die tatsächliche Audiosprache wird dabei nicht ermittelt. Vorhandene Sprachangaben bleiben beim Konvertieren erhalten. Im Release-Titel stehen Originalfassungen als ORIGINAL, Audiodeskriptionen als GERMAN.AD und Fassungen mit Gebärdensprache als GERMAN.DGS."
           >
             <Select
               id="audio-variant"
@@ -95,6 +95,7 @@ export function GeneralSettings({ form }: { form: SettingsForm }) {
               <option value="standard">Standardfassung</option>
               <option value="original">Originalfassung / OmU</option>
               <option value="description">Audiodeskription / Hörfassung</option>
+              <option value="signLanguage">Gebärdensprache</option>
             </Select>
           </Field>
           <ToggleRow

@@ -56,24 +56,27 @@ export function parseMediaMetadata(json: string | null | undefined): MediaMetada
   }
 }
 
-export type AudioVariant = "all" | "standard" | "original" | "description";
+export type AudioVariant = "all" | "standard" | "original" | "description" | "signLanguage";
 export function audioVariant(title: string): Exclude<AudioVariant, "all"> {
   if (/Audiodeskription|Hörfassung|\(AD\)/i.test(title)) return "description";
+  // Sign language versions differ only by the interpreter in the picture and carry no other marker
+  if (/Gebärdensprache|\(DGS\)/i.test(title)) return "signLanguage";
   if (/Originalfassung|Originalversion|Originalton|\b(?:OV|OmU)\b/i.test(title)) return "original";
   return "standard";
 }
 
 export function matchesAudioVariant(title: string, preference: string | null): boolean {
   return (
-    !["standard", "original", "description"].includes(preference || "") ||
+    !["standard", "original", "description", "signLanguage"].includes(preference || "") ||
     audioVariant(title) === preference
   );
 }
 
-/** Language part of a release name. AD marks audio description, which otherwise looks identical. */
+/** Language part of a release name. AD marks audio description and DGS sign language versions, which otherwise look identical. */
 export function releaseAudioTag(title: string): string {
   const variant = audioVariant(title);
   if (variant === "original") return "ORIGINAL";
+  if (variant === "signLanguage") return "GERMAN.DGS";
   return variant === "description" ? "GERMAN.AD" : "GERMAN";
 }
 
