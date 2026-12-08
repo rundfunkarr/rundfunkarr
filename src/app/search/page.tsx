@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { Thumbnail } from "@/components/shared/thumbnail";
 import { cn } from "@/lib/utils";
 import { formatDuration, formatSize, formatDate } from "@/lib/formatters";
+import { isSignLanguageVersion } from "@/lib/media-metadata";
 import type { SearchResult } from "@/app/api/search/route";
 
 type Quality = "low" | "standard" | "high";
@@ -438,7 +439,7 @@ function SearchView() {
                       <span className="break-words text-muted-foreground">{result.topic}</span>
                       {result.category === "movie" && <Badge variant="secondary">Film</Badge>}
                       {result.category === "tv" && <Badge variant="secondary">Serie</Badge>}
-                      {result.title.includes("Gebärdensprache") && (
+                      {isSignLanguageVersion(result.title) && (
                         <Flag title="Mit Gebärdensprache">DGS</Flag>
                       )}
                       {(result.title.includes("Audiodeskription") ||

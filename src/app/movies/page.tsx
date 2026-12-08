@@ -1,6 +1,6 @@
 "use client";
 
-import { mediaMetadataComment } from "@/lib/media-metadata";
+import { isSignLanguageVersion, mediaMetadataComment } from "@/lib/media-metadata";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -209,7 +209,7 @@ export default function MoviesPage() {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                       <ChannelBadge channel={result.channel} />
                       <Badge variant="secondary">{formatDuration(result.duration)}</Badge>
-                      {result.title.includes("Gebärdensprache") && (
+                      {isSignLanguageVersion(result.title) && (
                         <Flag title="Mit Gebärdensprache">DGS</Flag>
                       )}
                       {(result.title.includes("Audiodeskription") ||
