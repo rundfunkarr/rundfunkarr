@@ -349,6 +349,10 @@ npm start
 | `POST_PROCESS_SCRIPTS_DIR` | Ordner für Post-Processing-Skripte | `scripts` neben der Datenbank (Docker: `/app/prisma/data/scripts`) |
 | `DIAGNOSTICS_ADMIN_KEY` | Admin-Schlüssel für Diagnose, Verbindungstest und Protokoll einschließlich Export; mindestens 32 Zeichen | leer (Zugriff gesperrt) |
 | `LOG_LEVEL` | Mindeststufe für Server-Logs und das Protokoll: `debug`, `info`, `warn` oder `error` | `info` |
+| `RULESET_REGEX_TIMEOUT_MS` | Maximale Laufzeit eines regulären Ausdrucks in Rulesets (10–10000) | `100` |
+| `RULESET_REGEX_COOLDOWN_MS` | Sperre eines Ausdrucks nach einer Zeitüberschreitung (0–600000) | `60000` |
+| `RULESET_REGEX_QUEUE_WAIT_MS` | Wartezeit einer Auswertung in der Warteschlange (100–60000) | `2000` |
+| `RULESET_REGEX_MAX_PENDING` | Maximal wartende Auswertungen (1–1024) | `64` |
 
 Beim Serverstart werden nichtleere Werte aus `TVDB_API_KEY`, `TVDB_PIN`,
 `TMDB_API_KEY`, `DOWNLOAD_FOLDER_PATH`, `MEDIATHEK_SOURCE` und den `NOTIFY_*`-Variablen
