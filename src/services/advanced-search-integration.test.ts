@@ -91,6 +91,7 @@ it.each([
   ["standard", ["Naturfilm"]],
   ["original", ["Naturfilm (OmU)"]],
   ["description", ["Naturfilm (Audiodeskription)"]],
+  ["standard,original", ["Naturfilm", "Naturfilm (OmU)"]],
   ["all", ["Naturfilm", "Naturfilm (OmU)", "Naturfilm (Audiodeskription)"]],
 ] as const)(
   "retains the configured %s audio variant in advanced search",

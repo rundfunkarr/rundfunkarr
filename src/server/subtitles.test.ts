@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { subtitleToSrt } from "./subtitles";
-import { mediaMetadataComment, matchesAudioVariant, releaseAudioTag } from "@/lib/media-metadata";
+import {
+  audioVariantSetting,
+  mediaMetadataComment,
+  matchesAudioVariant,
+  releaseAudioTag,
+  selectedAudioVariants,
+} from "@/lib/media-metadata";
 import { parseNzbContent } from "@/services/download";
 
 describe("Untertitel", () => {
@@ -75,5 +81,30 @@ describe("Fassungen und NZB-Metadaten", () => {
     expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "signLanguage")).toBe(true);
     expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "all")).toBe(true);
     expect(matchesAudioVariant("4 Finger", "standard")).toBe(true);
+  });
+  it("filtert nach mehreren gewählten Fassungen", () => {
+    expect(matchesAudioVariant("Die Reise", "standard,original")).toBe(true);
+    expect(matchesAudioVariant("Die Reise (OmU)", "standard,original")).toBe(true);
+    expect(matchesAudioVariant("Die Reise (Audiodeskription)", "standard,original")).toBe(false);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "standard, original")).toBe(false);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "")).toBe(true);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", "unbekannt")).toBe(true);
+    expect(matchesAudioVariant("4 Finger (Gebärdensprache)", null)).toBe(true);
+  });
+  it("liest und speichert die Auswahl der Fassungen in fester Reihenfolge", () => {
+    expect(selectedAudioVariants("all")).toEqual([
+      "standard",
+      "original",
+      "description",
+      "signLanguage",
+    ]);
+    expect(selectedAudioVariants("original")).toEqual(["original"]);
+    expect(selectedAudioVariants("signLanguage,standard")).toEqual(["standard", "signLanguage"]);
+    expect(audioVariantSetting(["original", "standard"])).toBe("standard,original");
+    expect(audioVariantSetting(["description"])).toBe("description");
+    expect(audioVariantSetting(["signLanguage", "description", "original", "standard"])).toBe(
+      "all"
+    );
+    expect(audioVariantSetting([])).toBe("all");
   });
 });
