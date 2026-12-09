@@ -61,19 +61,41 @@ export function isSignLanguageVersion(title: string): boolean {
   return /Gebärdensprache|\(DGS\)/i.test(title);
 }
 
-export type AudioVariant = "all" | "standard" | "original" | "description" | "signLanguage";
-export function audioVariant(title: string): Exclude<AudioVariant, "all"> {
+export type AudioVariant = "standard" | "original" | "description" | "signLanguage";
+export const AUDIO_VARIANTS: readonly AudioVariant[] = [
+  "standard",
+  "original",
+  "description",
+  "signLanguage",
+];
+
+export function audioVariant(title: string): AudioVariant {
   if (/Audiodeskription|Hörfassung|\(AD\)/i.test(title)) return "description";
   if (isSignLanguageVersion(title)) return "signLanguage";
   if (/Originalfassung|Originalversion|Originalton|\b(?:OV|OmU)\b/i.test(title)) return "original";
   return "standard";
 }
 
+/**
+ * Variants chosen in the matching.audioVariant setting: "all", one variant or a
+ * comma-separated list such as "standard,original". Nothing recognised means all.
+ */
+export function selectedAudioVariants(setting: string | null | undefined): AudioVariant[] {
+  const values = (setting || "").split(",").map((value) => value.trim());
+  const selected = AUDIO_VARIANTS.filter((variant) => values.includes(variant));
+  return selected.length > 0 ? selected : [...AUDIO_VARIANTS];
+}
+
+/** Setting value for a selection; selecting every variant is stored as "all". */
+export function audioVariantSetting(selected: readonly AudioVariant[]): string {
+  const ordered = AUDIO_VARIANTS.filter((variant) => selected.includes(variant));
+  return ordered.length === 0 || ordered.length === AUDIO_VARIANTS.length
+    ? "all"
+    : ordered.join(",");
+}
+
 export function matchesAudioVariant(title: string, preference: string | null): boolean {
-  return (
-    !["standard", "original", "description", "signLanguage"].includes(preference || "") ||
-    audioVariant(title) === preference
-  );
+  return selectedAudioVariants(preference).includes(audioVariant(title));
 }
 
 /** Language part of a release name. AD marks audio description and DGS sign language versions, which otherwise look identical. */

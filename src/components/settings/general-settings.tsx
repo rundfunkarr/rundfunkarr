@@ -7,11 +7,24 @@ import { SaveButton, type SettingsForm } from "@/components/settings/settings-fo
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Switch } from "@/components/ui/checkbox";
+import { Checkbox, Switch } from "@/components/ui/checkbox";
 import { Field, ToggleRow } from "@/components/shared/field";
+import {
+  audioVariantSetting,
+  selectedAudioVariants,
+  type AudioVariant,
+} from "@/lib/media-metadata";
+
+const AUDIO_VARIANT_OPTIONS: { value: AudioVariant; label: string }[] = [
+  { value: "standard", label: "Standardfassung" },
+  { value: "original", label: "Originalfassung / OmU" },
+  { value: "description", label: "Audiodeskription / Hörfassung" },
+  { value: "signLanguage", label: "Gebärdensprache" },
+];
 
 export function GeneralSettings({ form }: { form: SettingsForm }) {
   const { getFieldValue, setFieldValue, save: handleSave, isSaving } = form;
+  const selectedVariants = selectedAudioVariants(getFieldValue("matching.audioVariant"));
 
   return (
     <>
@@ -81,23 +94,45 @@ export function GeneralSettings({ form }: { form: SettingsForm }) {
               <option value="embed">In MKV oder MP4 einbetten</option>
             </Select>
           </Field>
-          <Field
-            label="Fassungen in Suche und Feed"
-            htmlFor="audio-variant"
-            hint="Erkennt Fassungen anhand der Titelangaben. Die tatsächliche Audiosprache wird dabei nicht ermittelt. Vorhandene Sprachangaben bleiben beim Konvertieren erhalten. Im Release-Titel stehen Originalfassungen als ORIGINAL, Audiodeskriptionen als GERMAN.AD und Fassungen mit Gebärdensprache als GERMAN.DGS."
-          >
-            <Select
-              id="audio-variant"
-              value={getFieldValue("matching.audioVariant") || "all"}
-              onChange={(e) => setFieldValue("matching.audioVariant", e.target.value)}
-            >
-              <option value="all">Alle Fassungen</option>
-              <option value="standard">Standardfassung</option>
-              <option value="original">Originalfassung / OmU</option>
-              <option value="description">Audiodeskription / Hörfassung</option>
-              <option value="signLanguage">Gebärdensprache</option>
-            </Select>
-          </Field>
+          <fieldset className="min-w-0 space-y-1.5">
+            <legend className="mb-1.5 block text-sm font-medium leading-none">
+              Fassungen in Suche und Feed
+            </legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {AUDIO_VARIANT_OPTIONS.map(({ value, label }) => {
+                const checked = selectedVariants.includes(value);
+                return (
+                  <label
+                    key={value}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 text-sm has-[:disabled]:cursor-not-allowed"
+                  >
+                    <Checkbox
+                      checked={checked}
+                      // At least one variant stays selected; an empty filter would hide everything
+                      disabled={checked && selectedVariants.length === 1}
+                      onChange={(e) =>
+                        setFieldValue(
+                          "matching.audioVariant",
+                          audioVariantSetting(
+                            e.target.checked
+                              ? [...selectedVariants, value]
+                              : selectedVariants.filter((variant) => variant !== value)
+                          )
+                        )
+                      }
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Erkennt Fassungen anhand der Titelangaben. Die tatsächliche Audiosprache wird dabei
+              nicht ermittelt. Vorhandene Sprachangaben bleiben beim Konvertieren erhalten. Im
+              Release-Titel stehen Originalfassungen als ORIGINAL, Audiodeskriptionen als GERMAN.AD
+              und Fassungen mit Gebärdensprache als GERMAN.DGS.
+            </p>
+          </fieldset>
           <ToggleRow
             label="MP4 in MKV konvertieren"
             hint="Deaktivieren, wenn ein externes Tool wie Tdarr die Medienverarbeitung übernimmt. Heruntergeladene MP4-Dateien bleiben dann unverändert."
