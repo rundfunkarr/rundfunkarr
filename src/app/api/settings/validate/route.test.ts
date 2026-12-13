@@ -60,6 +60,22 @@ it("reports provider rejection and failure without disclosing provider content",
   for (let i = 0; i < 2; i++)
     expect(await (await post({ provider: "tmdb", key: "key" })).json()).toEqual({ valid: false });
 });
+it("explains a rejected TVDB key that is not in v4 format", async () => {
+  providerFetch.mockResolvedValue(new Response("{}", { status: 401 }));
+  expect(await (await post({ provider: "tvdb", key: "0123456789ABCDEF" })).json()).toEqual({
+    valid: false,
+    reason: "tvdb-legacy-key",
+  });
+  expect(
+    await (await post({ provider: "tvdb", key: "0a1b2c3d-4e5f-6789-abcd-ef0123456789" })).json()
+  ).toEqual({ valid: false });
+});
+it("does not blame the key format when TVDB fails for other reasons", async () => {
+  providerFetch.mockResolvedValue(new Response("{}", { status: 503 }));
+  expect(await (await post({ provider: "tvdb", key: "0123456789ABCDEF" })).json()).toEqual({
+    valid: false,
+  });
+});
 it.each([
   null,
   {},

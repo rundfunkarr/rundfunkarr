@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Loader2, RefreshCw, X } from "lucide-react";
 import { SaveButton, type SettingsForm } from "@/components/settings/settings-form";
 import { validateApiCredentials } from "@/lib/validate-api-credentials";
+import { TVDB_LEGACY_KEY_HINT } from "@/lib/tvdb-auth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -29,14 +30,17 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
   const { getFieldValue, setFieldValue, save: handleSave, isSaving } = form;
   const [validatingApi, setValidatingApi] = useState<string | null>(null);
   const [apiStatus, setApiStatus] = useState<Record<string, boolean | null>>({});
+  const [tvdbLegacyKey, setTvdbLegacyKey] = useState(false);
 
   const validateTvdbApi = async () => {
     setValidatingApi("tvdb");
+    setTvdbLegacyKey(false);
     try {
       const key = getFieldValue("api.tvdb.key");
       const pin = getFieldValue("api.tvdb.pin");
-      const valid = await validateApiCredentials("tvdb", key, pin);
+      const { valid, reason } = await validateApiCredentials("tvdb", key, pin);
       setApiStatus((prev) => ({ ...prev, tvdb: valid }));
+      setTvdbLegacyKey(reason === "tvdb-legacy-key");
     } catch {
       setApiStatus((prev) => ({ ...prev, tvdb: false }));
     } finally {
@@ -52,7 +56,7 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
         setApiStatus((prev) => ({ ...prev, tmdb: false }));
         return;
       }
-      const valid = await validateApiCredentials("tmdb", key);
+      const { valid } = await validateApiCredentials("tmdb", key);
       setApiStatus((prev) => ({ ...prev, tmdb: valid }));
     } catch {
       setApiStatus((prev) => ({ ...prev, tmdb: false }));
@@ -67,8 +71,9 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
         <CardHeader>
           <CardTitle>TVDB API</CardTitle>
           <CardDescription>
-            TheTVDB.com API-Zugangsdaten für Serien-Metadaten. Project API Keys funktionieren ohne
-            PIN; Subscriber-Keys können weiterhin eine PIN verwenden.{" "}
+            TheTVDB.com API-Zugangsdaten für Serien-Metadaten. Benötigt wird ein Key für die
+            TVDB-v4-API; Legacy-Keys (v2/v3) funktionieren nicht. Project API Keys funktionieren
+            ohne PIN; Subscriber-Keys können weiterhin eine PIN verwenden.{" "}
             <a
               href="https://thetvdb.com/api-information"
               target="_blank"
@@ -111,6 +116,11 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
             </Button>
             <ApiStatus status={apiStatus.tvdb} />
           </div>
+          {tvdbLegacyKey && (
+            <p role="alert" className="text-xs text-danger">
+              {TVDB_LEGACY_KEY_HINT}
+            </p>
+          )}
         </CardContent>
       </Card>
 

@@ -8,7 +8,7 @@ describe("validateApiCredentials", () => {
     const fetchMock = vi.fn(async () => Response.json({ valid: true }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await validateApiCredentials("tvdb", "key", "1234")).toBe(true);
+    expect(await validateApiCredentials("tvdb", "key", "1234")).toEqual({ valid: true });
     expect(fetchMock).toHaveBeenCalledWith("/api/settings/validate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -26,6 +26,22 @@ describe("validateApiCredentials", () => {
       vi.fn(async () => reply())
     );
 
-    expect(await validateApiCredentials("tmdb", "key")).toBe(false);
+    expect(await validateApiCredentials("tmdb", "key")).toEqual({ valid: false });
+  });
+
+  it("passes the legacy TVDB key reason through and drops unknown reasons", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ valid: false, reason: "tvdb-legacy-key" }))
+        .mockResolvedValueOnce(Response.json({ valid: false, reason: "<b>other</b>" }))
+    );
+
+    expect(await validateApiCredentials("tvdb", "key")).toEqual({
+      valid: false,
+      reason: "tvdb-legacy-key",
+    });
+    expect(await validateApiCredentials("tvdb", "key")).toEqual({ valid: false });
   });
 });
