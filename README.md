@@ -337,7 +337,7 @@ npm start
 | `DOWNLOAD_FOLDER_PATH` | Pfad für fertige Downloads im Container | `/downloads` |
 | `DOWNLOAD_TEMP_PATH` | Pfad für laufende Downloads (incomplete) | `$DOWNLOAD_FOLDER_PATH/incomplete` |
 | `DATABASE_URL` | SQLite Datenbank-Pfad | `file:./prisma/data/rundfunkarr.db` |
-| `TVDB_API_KEY` | TVDB-API-Key zum Initialisieren der Einstellungen | leer |
+| `TVDB_API_KEY` | TVDB-v4-API-Key zum Initialisieren der Einstellungen (Legacy-Keys v2/v3 funktionieren nicht) | leer |
 | `TVDB_PIN` | Optionaler TVDB-PIN für Subscriber-Keys | leer |
 | `TMDB_API_KEY` | TMDB-API-Key zum Initialisieren der Einstellungen | leer |
 | `MEDIATHEK_SOURCE` | Suchquelle zum Initialisieren der Einstellungen: `mediathekviewweb` oder `local` | `mediathekviewweb` |
@@ -530,7 +530,7 @@ Sendungsseiten ab. Dort lässt sich auch das Farbschema (System, Hell, Dunkel) w
 RundfunkArr sucht Show-Informationen in folgender Reihenfolge:
 
 1. **Lokale Datenbank** (`data/shows.json`) - Kein API Key nötig
-2. **TVDB** - Wenn in den Einstellungen konfiguriert (Project API Key ohne PIN oder Subscriber-Key mit optionalem PIN)
+2. **TVDB** - Wenn in den Einstellungen konfiguriert (v4-Key: Project API Key ohne PIN oder Subscriber-Key mit optionalem PIN; Legacy-Keys v2/v3 funktionieren nicht)
 3. **TMDB** - Wenn in den Einstellungen konfiguriert (kostenlos)
 
 Für Shows die nicht in TVDB/TMDB sind, können Einträge in `data/shows.json` hinzugefügt werden.

@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { tvdbCache } from "@/lib/cache";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import { getSettings } from "@/lib/settings";
-import { buildTvdbLoginPayload } from "@/lib/tvdb-auth";
+import { buildTvdbLoginPayload, isTvdbV4KeyFormat, TVDB_LEGACY_KEY_HINT } from "@/lib/tvdb-auth";
 import type { TvdbData, TvdbEpisode, TvdbAlias } from "@/types";
 import { logger } from "@/lib/logger";
 
@@ -163,6 +163,7 @@ async function refreshToken(): Promise<string | null> {
     }
 
     logger.error("Failed to get TVDB token:", data);
+    if (!isTvdbV4KeyFormat(payload.apikey)) logger.error(TVDB_LEGACY_KEY_HINT);
     return null;
   } catch (error) {
     logger.error("Error refreshing TVDB token:", error);

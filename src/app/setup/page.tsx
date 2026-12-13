@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSettings } from "@/contexts/settings-context";
 import { validateApiCredentials } from "@/lib/validate-api-credentials";
+import { TVDB_LEGACY_KEY_HINT } from "@/lib/tvdb-auth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -187,6 +188,9 @@ export default function SetupPage() {
   // Validation state
   const [pathValid, setPathValid] = useState<boolean | null>(null);
   const [tvdbValid, setTvdbValid] = useState<boolean | null>(null);
+  // The key TheTVDB rejected as legacy; the hint shows only while the field still holds it.
+  const [tvdbLegacyKey, setTvdbLegacyKey] = useState<string | null>(null);
+  const showTvdbLegacyHint = tvdbLegacyKey !== null && tvdbLegacyKey === tvdbKey;
   const [tmdbValid, setTmdbValid] = useState<boolean | null>(null);
 
   const validatePath = async () => {
@@ -201,9 +205,12 @@ export default function SetupPage() {
     setIsValidating(true);
 
     // Validate TVDB
+    setTvdbLegacyKey(null);
     if (tvdbKey.trim()) {
       try {
-        setTvdbValid(await validateApiCredentials("tvdb", tvdbKey, tvdbPin));
+        const { valid, reason } = await validateApiCredentials("tvdb", tvdbKey, tvdbPin);
+        setTvdbValid(valid);
+        setTvdbLegacyKey(reason === "tvdb-legacy-key" ? tvdbKey : null);
       } catch {
         setTvdbValid(false);
       }
@@ -214,7 +221,7 @@ export default function SetupPage() {
     // Validate TMDB
     if (tmdbKey) {
       try {
-        setTmdbValid(await validateApiCredentials("tmdb", tmdbKey));
+        setTmdbValid((await validateApiCredentials("tmdb", tmdbKey)).valid);
       } catch {
         setTmdbValid(false);
       }
@@ -398,8 +405,9 @@ export default function SetupPage() {
                 <CardHeader className="pb-3">
                   <CardTitle>TheTVDB</CardTitle>
                   <CardDescription>
-                    Für Serien-Metadaten. Project API Keys funktionieren ohne PIN; Subscriber-Keys
-                    können weiterhin eine PIN verwenden.{" "}
+                    Für Serien-Metadaten. Benötigt wird ein Key für die TVDB-v4-API; Legacy-Keys
+                    (v2/v3) funktionieren nicht. Project API Keys funktionieren ohne PIN;
+                    Subscriber-Keys können weiterhin eine PIN verwenden.{" "}
                     <a
                       href="https://thetvdb.com/api-information"
                       target="_blank"
@@ -442,6 +450,11 @@ export default function SetupPage() {
                         {tvdbValid ? "Verbunden" : "Fehler"}
                       </Badge>
                     </div>
+                  )}
+                  {showTvdbLegacyHint && (
+                    <p role="alert" className="text-xs text-danger">
+                      {TVDB_LEGACY_KEY_HINT}
+                    </p>
                   )}
                 </CardContent>
               </Card>
@@ -510,9 +523,16 @@ export default function SetupPage() {
                   <span className="text-sm">Download-Pfad</span>
                   <ResultBadge value={pathValid} unset="Nicht geprüft" />
                 </div>
-                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-                  <span className="text-sm">TVDB API</span>
-                  <ResultBadge value={tvdbValid} unset="Nicht konfiguriert" />
+                <div className="space-y-2 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm">TVDB API</span>
+                    <ResultBadge value={tvdbValid} unset="Nicht konfiguriert" />
+                  </div>
+                  {showTvdbLegacyHint && (
+                    <p role="alert" className="text-xs text-danger">
+                      {TVDB_LEGACY_KEY_HINT}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3 py-2.5">
                   <span className="text-sm">TMDB API</span>
