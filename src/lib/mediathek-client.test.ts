@@ -65,10 +65,19 @@ it.each([
   {},
   { ...validItem, title: null },
   { ...validItem, duration: "1800" },
+  { ...validItem, duration: "" },
   { ...validItem, size: "unknown" },
-])("rejects malformed result entries: %j", async (item) => {
+])("skips malformed result entries: %j", async (item) => {
   vi.mocked(fetchWithRetry).mockResolvedValue(
     Response.json({ result: { results: [validItem, item] } })
+  );
+
+  expect(await queryMediathekView([], 10)).toEqual([validItem]);
+});
+
+it("treats a response without any valid entry as a failure", async () => {
+  vi.mocked(fetchWithRetry).mockResolvedValue(
+    Response.json({ result: { results: [{ ...validItem, duration: "" }, null] } })
   );
 
   expect(await queryMediathekView([], 10)).toBeNull();

@@ -74,32 +74,36 @@ export async function queryMediathekView(
     const items = parsed.result.results.map((item) =>
       item && typeof item === "object" && item.size === null ? { ...item, size: 0 } : item
     );
-    if (
-      !items.every(
-        (item) =>
-          item !== null &&
-          typeof item === "object" &&
-          [
-            "channel",
-            "topic",
-            "title",
-            "description",
-            "url_website",
-            "url_video",
-            "url_video_low",
-            "url_video_hd",
-          ].every((key) => typeof item[key as keyof ApiResultItem] === "string") &&
-          ["filmlisteTimestamp", "duration", "size"].every(
-            (key) =>
-              typeof item[key as keyof ApiResultItem] === "number" &&
-              Number.isFinite(item[key as keyof ApiResultItem])
-          )
-      )
-    ) {
-      log.error("Invalid result item");
+    const valid = items.filter(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        [
+          "channel",
+          "topic",
+          "title",
+          "description",
+          "url_website",
+          "url_video",
+          "url_video_low",
+          "url_video_hd",
+        ].every((key) => typeof item[key as keyof ApiResultItem] === "string") &&
+        ["filmlisteTimestamp", "duration", "size"].every(
+          (key) =>
+            typeof item[key as keyof ApiResultItem] === "number" &&
+            Number.isFinite(item[key as keyof ApiResultItem])
+        )
+    );
+    // One malformed entry (e.g. an old clip with duration "") must not hide every other result.
+    // Only a response without a single valid entry is treated as a failure.
+    if (items.length > 0 && valid.length === 0) {
+      log.error("Invalid result items");
       return null;
     }
-    return items;
+    if (valid.length < items.length) {
+      log.warn(`Skipped ${items.length - valid.length} invalid result item(s)`);
+    }
+    return valid;
   } catch (error) {
     log.error("Error fetching from API:", error);
     return null;
