@@ -30,17 +30,18 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
   const { getFieldValue, setFieldValue, save: handleSave, isSaving } = form;
   const [validatingApi, setValidatingApi] = useState<string | null>(null);
   const [apiStatus, setApiStatus] = useState<Record<string, boolean | null>>({});
-  const [tvdbLegacyKey, setTvdbLegacyKey] = useState(false);
+  // The key TheTVDB rejected as legacy; the hint shows only while the field still holds it.
+  const [tvdbLegacyKey, setTvdbLegacyKey] = useState<string | null>(null);
 
   const validateTvdbApi = async () => {
     setValidatingApi("tvdb");
-    setTvdbLegacyKey(false);
+    setTvdbLegacyKey(null);
     try {
       const key = getFieldValue("api.tvdb.key");
       const pin = getFieldValue("api.tvdb.pin");
       const { valid, reason } = await validateApiCredentials("tvdb", key, pin);
       setApiStatus((prev) => ({ ...prev, tvdb: valid }));
-      setTvdbLegacyKey(reason === "tvdb-legacy-key");
+      setTvdbLegacyKey(reason === "tvdb-legacy-key" ? key : null);
     } catch {
       setApiStatus((prev) => ({ ...prev, tvdb: false }));
     } finally {
@@ -116,7 +117,7 @@ export function ApiKeySettings({ form }: { form: SettingsForm }) {
             </Button>
             <ApiStatus status={apiStatus.tvdb} />
           </div>
-          {tvdbLegacyKey && (
+          {tvdbLegacyKey !== null && tvdbLegacyKey === getFieldValue("api.tvdb.key") && (
             <p role="alert" className="text-xs text-danger">
               {TVDB_LEGACY_KEY_HINT}
             </p>
