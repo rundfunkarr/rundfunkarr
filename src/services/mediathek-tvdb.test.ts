@@ -329,6 +329,59 @@ it("omits Donna Leon broad topics based on required title filters", async () => 
   expect(requests()).toEqual([{ fields: ["topic", "title"], query: "Donna Leon" }]);
 });
 
+it("finds ZDF Magazin Royale episodes under both Mediathek topics", async () => {
+  const { default: checkedInRules } = await import("../../data/rulesets.json");
+  setRules(checkedInRules.filter((r) => r.media.media_tvdbId === 390284) as Ruleset[]);
+  const zmr: TvdbData = {
+    id: 390284,
+    name: "ZDF Magazin Royale",
+    germanName: "ZDF Magazin Royale",
+    aliases: [],
+    episodes: [
+      {
+        name: "Medien in Österreich",
+        seasonNumber: 2026,
+        episodeNumber: 20,
+        aired: new Date("2026-12-04"),
+        runtime: 30,
+      },
+      {
+        name: "Arbeitslos und abgezockt",
+        seasonNumber: 2026,
+        episodeNumber: 21,
+        aired: new Date("2026-12-11"),
+        runtime: 30,
+      },
+    ],
+  };
+  vi.mocked(getShowInfoByTvdbId).mockResolvedValue(zmr);
+  mockSearch({
+    "ZDF Magazin Royale": [
+      item({
+        channel: "ZDF",
+        topic: "ZDF Magazin Royale - Late-Night mit Jan Böhmermann",
+        title: "Medien in Österreich - ZDF Magazin Royale (S2026/E20)",
+        duration: 2155,
+        url_video: "https://example.com/e20.mp4",
+      }),
+      item({
+        channel: "ZDF",
+        topic: "ZDF Magazin Royale",
+        title: "Arbeitslos und abgezockt - ZDF Magazin Royale",
+        duration: 1998,
+        url_video: "https://example.com/e21.mp4",
+      }),
+    ],
+  });
+
+  expect(await fetchSearchResultsById(zmr, "2026", "12/04", 100, 0)).toContain(
+    "ZDF.Magazin.Royale.S2026E20.Medien.in.Oesterreich"
+  );
+  expect(await fetchSearchResultsById(zmr, "2026", "12/11", 100, 0)).toContain(
+    "ZDF.Magazin.Royale.S2026E21.Arbeitslos.und.abgezockt"
+  );
+});
+
 it("does not regenerate missing rulesets before a cached response", async () => {
   setRules([]);
   mockSearch({ "Checker Tobi": [item()] });
