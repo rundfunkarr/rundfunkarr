@@ -974,7 +974,7 @@
     "topic": "ZDF Magazin Royale",
     "priority": 1,
     "filters": "[{\"attribute\":\"duration\",\"type\":\"GreaterThan\",\"value\":\"24\"}]",
-    "titleRegexRules": "[{\"type\":\"regex\",\"field\":\"title\",\"pattern\":\"^(.*?)(?: \\\\([^)]*\\\\))?$\"}]",
+    "titleRegexRules": "[{\"type\":\"regex\",\"field\":\"title\",\"pattern\":\"^(.*?)(?: - ZDF Magazin Royale)?(?: \\\\([^)]*\\\\))?$\"}]",
     "episodeRegex": "",
     "seasonRegex": "",
     "matchingStrategy": "ItemTitleExact",
