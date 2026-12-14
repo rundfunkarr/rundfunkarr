@@ -2107,5 +2107,24 @@
       "media_imdbId": null,
       "media_tvdbId": 472491
     }
+  },
+  {
+    "id": 161,
+    "mediaId": 3,
+    "topic": "ZDF Magazin Royale - Late-Night mit Jan Böhmermann",
+    "priority": 0,
+    "filters": "[{\"attribute\":\"duration\",\"type\":\"GreaterThan\",\"value\":\"24\"}]",
+    "titleRegexRules": "[]",
+    "episodeRegex": "(?<=\\bS\\d{2,4}\\s*/E)(\\d{2,4})(?=\\))",
+    "seasonRegex": "(?<=S)(\\d{2,4})(?=\\s*/E\\d{2,4})",
+    "matchingStrategy": "SeasonAndEpisodeNumber",
+    "media": {
+      "media_id": 3,
+      "media_name": "ZDF Magazin Royale",
+      "media_type": "show",
+      "media_tmdbId": null,
+      "media_imdbId": "tt13486352",
+      "media_tvdbId": 390284
+    }
   }
 ]

@@ -535,6 +535,15 @@ RundfunkArr sucht Show-Informationen in folgender Reihenfolge:
 
 Für Shows die nicht in TVDB/TMDB sind, können Einträge in `data/shows.json` hinzugefügt werden.
 
+> **Sonarr und Serien mit Jahres-Staffeln:** Manche Serien führt Sonarr mit Jahreszahlen
+> als Staffeln, Late-Night-Shows zum Beispiel als `S2026E20`. Damit RundfunkArr dieselbe
+> Nummerierung liefert, braucht es einen TVDB-Key. TMDB zählt die Staffeln bei solchen
+> Serien einfach durch, aus `S2026E20` wird dann etwa `S13E09`. Mit dieser Nummer kann
+> Sonarr nichts anfangen und verwirft das Release („Unable to identify correct
+> episode(s)“). Wer den Key erst nachträglich einträgt, sollte danach unter
+> Einstellungen → Cache auf „Cache leeren“ klicken. Sonst bleibt die alte Nummerierung
+> bis zum Ablauf des Metadaten-Caches bestehen.
+
 ## API Endpoints
 
 ### Indexer (Newznab)
