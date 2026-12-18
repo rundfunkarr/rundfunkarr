@@ -1,16 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AuthError, authorizeRequest, authResponse, requestOrigin } from "@/lib/auth";
+import { getOidcSettings, OIDC_CALLBACK_PATH, OIDC_LOGIN_PATH } from "@/lib/oidc-config";
+import { isPrefetch, startOidcLogin } from "@/lib/oidc";
+
+const PUBLIC_PATHS = new Set([
+  "/login",
+  "/api/health",
+  "/api/auth/session",
+  "/api/auth/login",
+  "/api/auth/logout",
+  OIDC_LOGIN_PATH,
+  OIDC_CALLBACK_PATH,
+]);
+
+function autoRedirectToProvider() {
+  try {
+    return !!getOidcSettings()?.autoRedirect;
+  } catch {
+    // An incomplete OIDC configuration is reported on the login page.
+    return false;
+  }
+}
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  if (
-    path === "/login" ||
-    path === "/api/health" ||
-    path === "/api/auth/session" ||
-    path === "/api/auth/login" ||
-    path === "/api/auth/logout"
-  )
-    return NextResponse.next();
+  if (PUBLIC_PATHS.has(path)) return NextResponse.next();
   try {
     await authorizeRequest(request);
     const response = NextResponse.next();
@@ -18,8 +32,13 @@ export async function proxy(request: NextRequest) {
     return response;
   } catch (error) {
     if (error instanceof AuthError && error.status === 401 && !path.startsWith("/api")) {
+      // Machine routes (Newznab, SABnzbd, NZB downloads) live under /api and never
+      // reach this branch: they keep answering 401 instead of redirecting.
+      const returnTo = path + request.nextUrl.search;
+      if (autoRedirectToProvider() && !isPrefetch(request))
+        return startOidcLogin(request, returnTo);
       const url = new URL("/login", requestOrigin(request));
-      url.searchParams.set("returnTo", path + request.nextUrl.search);
+      url.searchParams.set("returnTo", returnTo);
       const response = NextResponse.redirect(url);
       response.headers.set("Cache-Control", "no-store");
       return response;
