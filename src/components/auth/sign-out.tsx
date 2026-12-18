@@ -29,7 +29,11 @@ export function SignOut({ labelClassName }: { labelClassName?: string }) {
           try {
             const response = await fetch("/api/auth/logout", { method: "POST" });
             if (!response.ok) throw new Error();
-            window.location.replace("/login");
+            const data = await response.json().catch(() => null);
+            // After OIDC sessions: the provider's end_session_endpoint, otherwise /login.
+            window.location.replace(
+              typeof data?.redirectTo === "string" ? data.redirectTo : "/login"
+            );
           } catch {
             setError("Abmelden fehlgeschlagen.");
           }
