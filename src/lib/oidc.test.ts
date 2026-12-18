@@ -587,6 +587,19 @@ describe("password login next to OIDC", () => {
     expect((await passwordSession()).response.status).toBe(403);
   });
 
+  it("stays available as a fallback when other OIDC settings are broken", async () => {
+    await createConfig({ enabled: true });
+    enableOidc();
+    vi.stubEnv("OIDC_CLIENT_ID", "");
+    expect((await passwordSession()).response.status).toBe(200);
+    // The UI stays locked and points to the login page instead of the provider.
+    expect((await proxy(request("/"))).headers.get("location")).toBe(`${APP}/login?returnTo=%2F`);
+
+    vi.stubEnv("OIDC_DISABLE_PASSWORD_LOGIN", "maybe");
+    await db.prisma.authConfig.update({ where: { id: 1 }, data: { loginBlockedUntil: null } });
+    expect((await passwordSession()).response.status).toBe(403);
+  });
+
   it("keeps working without OIDC", async () => {
     await createConfig({ enabled: true });
     expect((await passwordSession()).response.status).toBe(200);

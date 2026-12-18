@@ -9,7 +9,7 @@ import {
 import type { AuthConfig, AuthSession } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getOidcSettings, isOidcEnabled, OidcConfigError } from "@/lib/oidc-config";
+import { isOidcEnabled, isPasswordLoginDisabled, OidcConfigError } from "@/lib/oidc-config";
 
 export const SESSION_COOKIE = "rundfunkarr-session";
 const SCRYPT_OPTIONS = { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 };
@@ -74,14 +74,7 @@ export function isAuthRequired(config: AuthConfig | null) {
 }
 /** Password sessions are valid unless OIDC_DISABLE_PASSWORD_LOGIN turns them off. */
 export function isPasswordLoginAllowed(config: AuthConfig | null) {
-  if (!config?.enabled) return false;
-  if (!isOidcEnabled()) return true;
-  try {
-    return !getOidcSettings()!.disablePasswordLogin;
-  } catch {
-    // Fail closed: a broken OIDC configuration must not reopen the password form.
-    return false;
-  }
+  return !!config?.enabled && !isPasswordLoginDisabled();
 }
 /**
  * Loads the auth configuration and keeps the integration key private: while no

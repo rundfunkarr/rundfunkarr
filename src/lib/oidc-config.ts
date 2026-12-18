@@ -46,6 +46,19 @@ function httpUrl(name: string, value: string) {
 }
 
 /**
+ * OIDC_DISABLE_PASSWORD_LOGIN on its own: the password form stays available as a
+ * fallback when other OIDC settings are broken. An unreadable value fails closed.
+ */
+export function isPasswordLoginDisabled(env: Env = process.env) {
+  if (!isOidcEnabled(env)) return false;
+  try {
+    return flag(env.OIDC_DISABLE_PASSWORD_LOGIN, false);
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Reads the OIDC configuration from the environment. Returns null when OIDC is
  * not configured and throws OidcConfigError when it is configured incompletely.
  */
