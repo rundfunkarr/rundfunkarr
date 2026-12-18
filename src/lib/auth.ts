@@ -6,9 +6,10 @@ import {
   scrypt,
   timingSafeEqual,
 } from "node:crypto";
-import type { AuthConfig } from "@prisma/client";
+import type { AuthConfig, AuthSession } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { getOidcSettings, isOidcEnabled, OidcConfigError } from "@/lib/oidc-config";
 
 export const SESSION_COOKIE = "rundfunkarr-session";
 const SCRYPT_OPTIONS = { N: 131072, r: 8, p: 1, maxmem: 192 * 1024 * 1024 };
@@ -63,15 +64,61 @@ export function ensureAuthConfig() {
       id: 1,
       apiKey: randomBytes(32).toString("hex"),
       revision: randomUUID(),
+      apiKeyProtected: isOidcEnabled(),
     },
   });
 }
-export async function hasSession(request: NextRequest, config: AuthConfig | null) {
+/** Login is required when the password form is enabled or OIDC is configured. */
+export function isAuthRequired(config: AuthConfig | null) {
+  return !!config?.enabled || isOidcEnabled();
+}
+/** Password sessions are valid unless OIDC_DISABLE_PASSWORD_LOGIN turns them off. */
+export function isPasswordLoginAllowed(config: AuthConfig | null) {
   if (!config?.enabled) return false;
+  if (!isOidcEnabled()) return true;
+  try {
+    return !getOidcSettings()!.disablePasswordLogin;
+  } catch {
+    // Fail closed: a broken OIDC configuration must not reopen the password form.
+    return false;
+  }
+}
+/**
+ * Loads the auth configuration and keeps the integration key private: while no
+ * login is required the settings API shows the key to anyone, so it is rotated
+ * once login becomes required through OIDC (the password form rotates it on save).
+ */
+export async function loadAuthConfig() {
+  const config = await getAuthConfig();
+  const required = isAuthRequired(config);
+  if (!config) return required ? ensureAuthConfig() : null;
+  if (config.apiKeyProtected === required) return config;
+  await prisma.authConfig.updateMany({
+    where: { id: 1, apiKeyProtected: config.apiKeyProtected },
+    data:
+      // With the password form enabled the key was never public (enabling rotates it).
+      required && !config.enabled
+        ? { apiKeyProtected: true, apiKey: randomBytes(32).toString("hex") }
+        : { apiKeyProtected: required },
+  });
+  return getAuthConfig();
+}
+export async function getSession(
+  request: NextRequest,
+  config: AuthConfig | null
+): Promise<AuthSession | null> {
+  if (!config || !isAuthRequired(config)) return null;
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return false;
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const session = await prisma.authSession.findUnique({ where: { tokenHash: tokenHash(token) } });
-  return !!session && session.revision === config.revision && session.expiresAt > new Date();
+  if (!session || session.revision !== config.revision || session.expiresAt <= new Date())
+    return null;
+  // Sessions only last while their login method is still available.
+  if (session.method === "oidc") return isOidcEnabled() ? session : null;
+  return isPasswordLoginAllowed(config) ? session : null;
+}
+export async function hasSession(request: NextRequest, config: AuthConfig | null) {
+  return !!(await getSession(request, config));
 }
 export function isIntegrationPath(path: string) {
   return INTEGRATION_PATHS.has(path.replace(/\/$/, ""));
@@ -99,21 +146,26 @@ export function isSameOrigin(request: NextRequest, requireOrigin = false) {
   }
 }
 export function authResponse(error: unknown) {
-  const known = error instanceof AuthError;
-  return NextResponse.json(
-    { error: known ? error.message : "Die Anmeldung ist vorübergehend nicht verfügbar." },
-    { status: known ? error.status : 503, headers: { "Cache-Control": "no-store" } }
-  );
+  const known = error instanceof OidcConfigError ? new AuthError(error.message, 503) : error;
+  return known instanceof AuthError
+    ? NextResponse.json(
+        { error: known.message },
+        { status: known.status, headers: { "Cache-Control": "no-store" } }
+      )
+    : NextResponse.json(
+        { error: "Die Anmeldung ist vorübergehend nicht verfügbar." },
+        { status: 503, headers: { "Cache-Control": "no-store" } }
+      );
 }
 export async function requireSession(request: NextRequest, config: AuthConfig | null) {
-  if (config?.enabled && !(await hasSession(request, config)))
+  if (isAuthRequired(config) && !(await hasSession(request, config)))
     throw new AuthError("Bitte anmelden.", 401);
   if (!isSameOrigin(request, !["GET", "HEAD"].includes(request.method)))
     throw new AuthError("Anfrage von einer fremden Seite abgelehnt.", 403);
 }
 export async function authorizeRequest(request: NextRequest): Promise<NextResponse | null> {
-  const config = await getAuthConfig();
-  if (!config?.enabled) return null;
+  const config = await loadAuthConfig();
+  if (!config || !isAuthRequired(config)) return null;
   const apiKey = request.headers.get("X-Api-Key") || request.nextUrl.searchParams.get("apikey");
   if (isIntegrationPath(request.nextUrl.pathname) && apiKey && equalSecret(config.apiKey, apiKey))
     return null;
@@ -168,10 +220,24 @@ export async function readAuthJson(request: NextRequest): Promise<unknown> {
     reader.releaseLock();
   }
 }
-function newSession(revision: string, remember = false) {
+type SessionOrigin = Pick<AuthSession, "method" | "idToken">;
+const PASSWORD_SESSION: SessionOrigin = { method: "password", idToken: null };
+function newSession(revision: string, remember = false, origin = PASSWORD_SESSION) {
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + (remember ? 30 * 24 : 12) * 3600_000);
-  return { token, data: { tokenHash: tokenHash(token), revision, expiresAt } };
+  return {
+    token,
+    data: { tokenHash: tokenHash(token), revision, expiresAt, ...origin },
+  };
+}
+/** Starts a session after a successful OIDC login. */
+export async function createOidcSession(idToken: string | undefined) {
+  const config = await loadAuthConfig();
+  if (!config) throw new AuthError("Die Anmeldung ist vorübergehend nicht verfügbar.", 503);
+  const session = newSession(config.revision, false, { method: "oidc", idToken: idToken || null });
+  await prisma.authSession.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+  await prisma.authSession.create({ data: session.data });
+  return session;
 }
 export function setSessionCookie(
   response: NextResponse,
@@ -195,6 +261,8 @@ export function clearSessionCookie(response: NextResponse, request: NextRequest)
 export async function login(username: string, password: string, remember: boolean) {
   const config = await getAuthConfig();
   if (!config?.enabled) throw new AuthError("Die Anmeldung ist deaktiviert.", 400);
+  if (!isPasswordLoginAllowed(config))
+    throw new AuthError("Die Anmeldung mit Passwort ist deaktiviert.", 403);
   const now = new Date();
   // Bound password-hashing work with fixed, persistent pacing. Failures must
   // not extend this shared window and lock out the administrator for longer.
@@ -241,15 +309,22 @@ export async function saveAuthConfig(
     regenerateApiKey?: boolean;
   }
 ) {
-  const config = await ensureAuthConfig();
+  const config = (await loadAuthConfig()) ?? (await ensureAuthConfig());
   await requireSession(request, config);
+  const current = await getSession(request, config);
   if (config.enabled && !(await verifyPassword(input.currentPassword || "", config.passwordHash)))
     throw new AuthError("Das aktuelle Passwort ist falsch.", 401);
   const passwordHash = input.password ? await hashPassword(input.password) : config.passwordHash;
   if (input.enabled && (!input.username || !passwordHash))
     throw new AuthError("Zum Aktivieren werden Benutzername und Passwort benötigt.", 422);
   const revision = randomUUID();
-  const session = input.enabled ? newSession(revision) : null;
+  const required = input.enabled || isOidcEnabled();
+  // Keep the caller signed in with the method they used, as long as it stays valid.
+  const origin = current?.method === "oidc" ? current : PASSWORD_SESSION;
+  const session =
+    origin.method === "oidc" || input.enabled
+      ? newSession(revision, false, { method: origin.method, idToken: origin.idToken })
+      : null;
   const next = await prisma.$transaction(async (tx) => {
     const updated = await tx.authConfig.updateMany({
       where: { id: 1, revision: config.revision },
@@ -261,9 +336,10 @@ export async function saveAuthConfig(
         // Disabled-mode settings are public, so their key cannot become an
         // authenticated credential when the operator enables login.
         apiKey:
-          input.regenerateApiKey || (input.enabled && !config.enabled)
+          input.regenerateApiKey || (required && !config.apiKeyProtected)
             ? randomBytes(32).toString("hex")
             : config.apiKey,
+        apiKeyProtected: required,
         failedLogins: 0,
         loginBlockedUntil: null,
       },

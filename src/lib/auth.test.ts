@@ -39,12 +39,11 @@ const password = "test-only-long-password";
 const apiKey = "test-only-integration-key-0123456789";
 let passwordHash: string;
 beforeAll(async () => {
-  const sql = await readFile(
-    "prisma/migrations/20261004160000_optional_authentication/migration.sql",
-    "utf8"
-  );
-  for (const statement of sql.split(";").filter((value) => value.trim()))
-    await db.prisma.$executeRawUnsafe(statement);
+  for (const migration of ["20261004160000_optional_authentication", "20261218120000_oidc_login"]) {
+    const sql = await readFile(`prisma/migrations/${migration}/migration.sql`, "utf8");
+    for (const statement of sql.split(";").filter((value) => value.replace(/--.*$/gm, "").trim()))
+      await db.prisma.$executeRawUnsafe(statement);
+  }
   passwordHash = await hashPassword(password);
 });
 beforeEach(async () => {
