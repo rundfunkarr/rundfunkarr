@@ -192,13 +192,20 @@ const retryLink = (returnTo = "/") => ({
   label: "Erneut anmelden",
 });
 
+// openid-client wraps the specific failure ("response parameter iss missing",
+// "JWT signature verification failed", ...) in a generic error. Follow the cause
+// chain, but only through messages: the attached details can contain tokens.
 function describeError(error: unknown) {
-  if (error instanceof Error) {
-    const code =
-      (error as { code?: unknown; error?: unknown }).error ?? (error as { code?: unknown }).code;
-    return typeof code === "string" ? `${code}: ${error.message}` : error.message;
+  if (!(error instanceof Error)) return String(error);
+  const code =
+    (error as { code?: unknown; error?: unknown }).error ?? (error as { code?: unknown }).code;
+  const parts = [typeof code === "string" ? `${code}: ${error.message}` : error.message];
+  let cause: unknown = error.cause;
+  for (let depth = 0; cause instanceof Error && depth < 3; depth++) {
+    if (!parts.includes(cause.message)) parts.push(cause.message);
+    cause = cause.cause;
   }
-  return String(error);
+  return parts.join(" <- ");
 }
 
 function configErrorPage(error: unknown) {

@@ -474,6 +474,21 @@ describe("callback", () => {
     expect(await db.prisma.authSession.count()).toBe(0);
   });
 
+  it("logs the specific reason of a rejected response, but no token", async () => {
+    enableOidc();
+    idp.overrides.key = idp.otherKey;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await signInWithOidc("/")).status).toBe(400);
+      const logged = warn.mock.calls.flat().join("\n");
+      expect(logged).toContain("OIDC login failed");
+      expect(logged).toContain("JWT signature verification failed");
+      expect(logged).not.toMatch(/eyJ/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("shows provider errors without a redirect", async () => {
     enableOidc();
     const start = await oidcLogin(request("/api/auth/oidc/login"));
