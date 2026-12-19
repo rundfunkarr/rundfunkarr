@@ -384,10 +384,23 @@ async function handleCallback(request: NextRequest, settings: OidcSettings) {
 }
 
 /** Background requests must not start a login transaction or follow a cross-origin redirect. */
-export function isPrefetch(request: NextRequest) {
-  return (
-    request.headers.has("next-router-prefetch") ||
-    request.headers.get("purpose") === "prefetch" ||
-    request.headers.get("sec-purpose")?.includes("prefetch") === true
-  );
+/**
+ * Only a top-level page load may start a login at the provider. Starting one
+ * replaces the pending transaction cookie, so an image, fetch or prefetch that
+ * runs while the user is at the provider would break that login (state mismatch)
+ * or send the user back to the wrong address (e.g. an image). Browsers mark the
+ * request with Sec-Fetch-*; clients without these headers are treated as pages.
+ */
+export function isPageNavigation(request: NextRequest) {
+  const headers = request.headers;
+  if (
+    headers.has("next-router-prefetch") ||
+    headers.has("rsc") ||
+    headers.get("purpose") === "prefetch" ||
+    headers.get("sec-purpose")?.includes("prefetch") === true
+  )
+    return false;
+  const mode = headers.get("sec-fetch-mode");
+  const dest = headers.get("sec-fetch-dest");
+  return (!mode || mode === "navigate") && (!dest || dest === "document");
 }

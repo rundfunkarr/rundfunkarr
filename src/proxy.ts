@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AuthError, authorizeRequest, authResponse, requestOrigin } from "@/lib/auth";
 import { getOidcSettings, OIDC_CALLBACK_PATH, OIDC_LOGIN_PATH } from "@/lib/oidc-config";
-import { isPrefetch, startOidcLogin } from "@/lib/oidc";
+import { isPageNavigation, startOidcLogin } from "@/lib/oidc";
 
 const PUBLIC_PATHS = new Set([
   "/login",
@@ -34,8 +34,10 @@ export async function proxy(request: NextRequest) {
     if (error instanceof AuthError && error.status === 401 && !path.startsWith("/api")) {
       // Machine routes (Newznab, SABnzbd, NZB downloads) live under /api and never
       // reach this branch: they keep answering 401 instead of redirecting.
+      // Only page loads start a login at the provider; images, fetches and
+      // prefetches get the login page redirect, which keeps no state.
       const returnTo = path + request.nextUrl.search;
-      if (autoRedirectToProvider() && !isPrefetch(request))
+      if (autoRedirectToProvider() && isPageNavigation(request))
         return startOidcLogin(request, returnTo);
       const url = new URL("/login", requestOrigin(request));
       url.searchParams.set("returnTo", returnTo);
@@ -47,5 +49,5 @@ export async function proxy(request: NextRequest) {
   }
 }
 export const config = {
-  matcher: ["/((?!_next/static/|_next/image|favicon.ico|icon.svg|icon.png).*)"],
+  matcher: ["/((?!_next/static/|_next/image|favicon.ico|icon.svg|icon.png|logo.svg|logo.png).*)"],
 };

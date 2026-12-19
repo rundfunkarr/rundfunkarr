@@ -21,7 +21,7 @@ import { hashPassword, SESSION_COOKIE, tokenHash } from "./auth";
 import { describeOidc, getOidcSettings, hasAllowedGroup, readGroups } from "./oidc-config";
 import { resetOidcDiscovery } from "./oidc";
 import { redactLog } from "./logger";
-import { proxy } from "@/proxy";
+import { config as proxyConfig, proxy } from "@/proxy";
 import { GET as oidcLogin } from "@/app/api/auth/oidc/login/route";
 import { GET as oidcCallback } from "@/app/api/auth/oidc/callback/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
@@ -361,6 +361,37 @@ describe("redirects", () => {
     const prefetch = await proxy(request("/shows", { headers: { "next-router-prefetch": "1" } }));
     expect(prefetch.headers.get("location")).toBe(`${APP}/login?returnTo=%2Fshows`);
     expect(prefetch.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("starts a login for page loads in a browser", async () => {
+    enableOidc();
+    const page = await proxy(
+      request("/shows", { headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } })
+    );
+    expect(new URL(page.headers.get("location")!).origin).toBe(ISSUER);
+    expect(setCookieHeader(page, "rundfunkarr-oidc")).toBeDefined();
+  });
+
+  it.each([
+    ["an image", { "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" }],
+    ["a script fetch", { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }],
+    ["an iframe", { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" }],
+    ["a React Server Component request", { rsc: "1" }],
+  ])("does not replace a pending login for %s", async (_name, headers) => {
+    // A pending login at the provider must survive background requests, or its
+    // callback fails with a state mismatch or returns to the wrong address.
+    enableOidc();
+    const response = await proxy(request("/some-image.svg", { headers }));
+    expect(response.headers.get("location")).toBe(`${APP}/login?returnTo=%2Fsome-image.svg`);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("serves the public logo without authentication", () => {
+    const matcher = new RegExp(`^${proxyConfig.matcher[0]}$`);
+    for (const path of ["/logo.svg", "/logo.png", "/icon.svg", "/_next/static/x.js"])
+      expect(matcher.test(path), path).toBe(false);
+    for (const path of ["/", "/shows", "/settings", "/api/download"])
+      expect(matcher.test(path), path).toBe(true);
   });
 
   it("keeps the login page, the OIDC routes and the health check public", async () => {
