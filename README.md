@@ -347,6 +347,15 @@ npm start
 | `NOTIFY_GOTIFY_URL`, `NOTIFY_GOTIFY_TOKEN` | Gotify-Server und App-Token | leer |
 | `NOTIFY_DISCORD_WEBHOOK_URL` | Discord-Webhook-Adresse | leer |
 | `POST_PROCESS_SCRIPTS_DIR` | Ordner für Post-Processing-Skripte | `scripts` neben der Datenbank (Docker: `/app/prisma/data/scripts`) |
+| `AUTH_PUBLIC_URL` | Öffentlicher Ursprung hinter einem Reverse Proxy, z. B. `https://rundfunk.example.com`; siehe [Optionale Anmeldung](#optionale-anmeldung) | leer |
+| `OIDC_ISSUER` | Aussteller-Adresse des OIDC-Anbieters; aktiviert [Single Sign-on](#single-sign-on-mit-openid-connect) | leer (OIDC aus) |
+| `OIDC_CLIENT_ID` | Client-ID der Anwendung beim Anbieter | leer |
+| `OIDC_CLIENT_SECRET` | Client-Secret; leer lassen für öffentliche Clients (nur PKCE) | leer |
+| `OIDC_REDIRECT_URL` | Weiterleitungsadresse, Pfad `/api/auth/oidc/callback` | `$AUTH_PUBLIC_URL/api/auth/oidc/callback` |
+| `OIDC_SCOPES` | Angefragte Scopes (`openid` wird immer ergänzt) | `openid profile email groups` |
+| `OIDC_ALLOWED_GROUPS` | Kommagetrennte Gruppen aus dem `groups`-Claim, die Zugriff erhalten | leer (alle Konten) |
+| `OIDC_AUTO_REDIRECT` | Nicht angemeldete Seitenaufrufe direkt zum Anbieter weiterleiten | `true` |
+| `OIDC_DISABLE_PASSWORD_LOGIN` | Passwort-Anmeldung abschalten, solange OIDC konfiguriert ist | `false` |
 | `DIAGNOSTICS_ADMIN_KEY` | Admin-Schlüssel für Diagnose, Verbindungstest und Protokoll einschließlich Export; mindestens 32 Zeichen | leer (Zugriff gesperrt) |
 | `LOG_LEVEL` | Mindeststufe für Server-Logs und das Protokoll: `debug`, `info`, `warn` oder `error` | `info` |
 | `RULESET_REGEX_TIMEOUT_MS` | Maximale Laufzeit eines regulären Ausdrucks in Rulesets (10–10000) | `100` |
@@ -493,6 +502,63 @@ oder den bereits verwendeten `npx prisma db push`-Ablauf ausführen.
 Das deaktiviert die Anmeldung, löscht das Passwort, widerruft alle Sitzungen und
 ersetzt den Integrationsschlüssel. Danach im vertrauenswürdigen Netz ein neues
 Konto konfigurieren. Ein Neustart allein löscht keine Anmeldung.
+
+### Single Sign-on mit OpenID Connect
+
+Statt oder zusätzlich zum Anmeldeformular kann sich RundfunkArr an einen
+OpenID-Connect-Anbieter wie [Pocket ID](https://pocket-id.org), Authentik, Authelia
+oder Keycloak anbinden. Die Konfiguration erfolgt ausschließlich über
+Umgebungsvariablen (siehe Tabelle oben); das Client-Secret wird weder in der
+Datenbank gespeichert noch protokolliert. Die Endpunkte des Anbieters werden über
+`$OIDC_ISSUER/.well-known/openid-configuration` ermittelt.
+
+1. Beim Anbieter einen Client anlegen und als Weiterleitungsadresse
+   `https://rundfunk.example.com/api/auth/oidc/callback` eintragen, als Adresse nach
+   dem Abmelden (Post-Logout-Redirect) `https://rundfunk.example.com/login`.
+2. In der Serverumgebung setzen, z. B. in `.env`:
+
+   ```bash
+   AUTH_PUBLIC_URL=https://rundfunk.example.com
+   OIDC_ISSUER=https://id.example.com
+   OIDC_CLIENT_ID=…
+   OIDC_CLIENT_SECRET=…
+   # optional: nur Mitglieder dieser Gruppen
+   OIDC_ALLOWED_GROUPS=rundfunkarr
+   ```
+
+3. Bei nativer Installation `npx prisma migrate deploy` ausführen, dann den Server
+   neu starten.
+
+Ablauf und Verhalten:
+
+- Ohne gültige Sitzung leitet jede Seite direkt zum Anbieter weiter; nach der
+  Anmeldung geht es zur ursprünglich aufgerufenen Seite zurück. Mit
+  `OIDC_AUTO_REDIRECT=false` erscheint stattdessen die Anmeldeseite mit einer
+  Schaltfläche für Single Sign-on.
+- Verwendet wird der Authorization Code Flow mit PKCE, `state` und `nonce`.
+  Das ID-Token wird auf Aussteller, Audience, Ablauf und Signatur (JWKS des
+  Anbieters) geprüft. Die Sitzung entspricht der des Anmeldeformulars
+  (serverseitig, HttpOnly- und SameSite=Strict-Cookie) und läuft nach 12 Stunden ab.
+- Mit `OIDC_ALLOWED_GROUPS` erhalten nur Konten Zugriff, deren `groups`-Claim eine
+  der Gruppen enthält (exakter Vergleich). Fehlt der Claim im ID-Token, wird der
+  Userinfo-Endpunkt gefragt. Andere Konten sehen eine Seite „Kein Zugriff“ (HTTP 403)
+  mit der Möglichkeit, sich beim Anbieter abzumelden. Gruppen werden bei der
+  Anmeldung geprüft; Änderungen wirken ab der nächsten Anmeldung.
+- Abmelden beendet die lokale Sitzung und, wenn der Anbieter einen
+  `end_session_endpoint` anbietet, auch die Sitzung beim Anbieter.
+- Das Anmeldeformular bleibt als Ausweichweg unter `/login` nutzbar, falls es
+  aktiviert ist. `OIDC_DISABLE_PASSWORD_LOGIN=true` schaltet es ab und beendet
+  bestehende Passwort-Sitzungen.
+- Sonarr, Radarr und Prowlarr sind nicht betroffen: Newznab (`/api/newznab`),
+  SABnzbd (`/api`, `/api/download`) und signierte NZB-Links funktionieren weiterhin
+  ausschließlich mit dem Integrationsschlüssel. `/api/health` bleibt öffentlich.
+- War die Anmeldung vorher deaktiviert, war der Integrationsschlüssel ohne
+  Anmeldung lesbar. Er wird deshalb beim ersten Start mit OIDC ersetzt; den neuen
+  Wert unter **Einstellungen → Allgemein → Sicherheit** abrufen und in den
+  verbundenen Anwendungen eintragen.
+- Die Sicherheitseinstellungen zeigen den OIDC-Zustand (Aussteller, erlaubte
+  Gruppen, Optionen) schreibgeschützt an. Ist die Konfiguration unvollständig, bleibt
+  die Oberfläche gesperrt und die Anmeldeseite nennt den Fehler.
 
 ### Web-Oberfläche
 

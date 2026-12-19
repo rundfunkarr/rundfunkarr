@@ -124,12 +124,15 @@ CREATE TABLE IF NOT EXISTS "AuthConfig" (
     "apiKey" TEXT NOT NULL,
     "revision" TEXT NOT NULL,
     "failedLogins" INTEGER NOT NULL DEFAULT 0,
-    "loginBlockedUntil" DATETIME
+    "loginBlockedUntil" DATETIME,
+    "apiKeyProtected" BOOLEAN NOT NULL DEFAULT false
 );
 CREATE TABLE IF NOT EXISTS "AuthSession" (
     "tokenHash" TEXT NOT NULL PRIMARY KEY,
     "revision" TEXT NOT NULL,
-    "expiresAt" DATETIME NOT NULL
+    "expiresAt" DATETIME NOT NULL,
+    "method" TEXT NOT NULL DEFAULT 'password',
+    "idToken" TEXT
 );
 CREATE INDEX IF NOT EXISTS "AuthSession_expiresAt_idx" ON "AuthSession"("expiresAt");
 CREATE TABLE IF NOT EXISTS "WebsitePreview" (
