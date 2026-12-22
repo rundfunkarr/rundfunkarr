@@ -321,11 +321,27 @@ async function endSessionUrl(
   return client.buildEndSessionUrl(config, parameters).href;
 }
 
+/**
+ * Whether the stored ID token (verified at login) belongs to the current provider
+ * and client. After a change of either, it must not be sent to the new provider.
+ */
+function isCurrentIdToken(config: client.Configuration, clientId: string, idToken: string) {
+  try {
+    const { iss, aud } = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString());
+    return iss === config.serverMetadata().issuer && [aud].flat().includes(clientId);
+  } catch {
+    return false;
+  }
+}
+
 /** RP-initiated logout URL, or null when OIDC or the provider's end_session_endpoint is missing. */
 export async function getOidcLogoutUrl(idToken: string | null) {
   const settings = getOidcSettings();
   if (!settings) return null;
-  return endSessionUrl(await getClientConfig(settings), settings, idToken || undefined);
+  const config = await getClientConfig(settings);
+  const hint =
+    idToken && isCurrentIdToken(config, settings.clientId, idToken) ? idToken : undefined;
+  return endSessionUrl(config, settings, hint);
 }
 
 /** Handles the provider's redirect back to OIDC_CALLBACK_PATH. */

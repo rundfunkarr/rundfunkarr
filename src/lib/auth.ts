@@ -327,6 +327,8 @@ export async function saveAuthConfig(
     origin.method === "oidc" || input.enabled
       ? newSession(revision, false, { method: origin.method, idToken: origin.idToken })
       : null;
+  // Saving does not ask the provider again, so it must not extend an OIDC login.
+  if (session && current?.method === "oidc") session.data.expiresAt = current.expiresAt;
   const next = await prisma.$transaction(async (tx) => {
     const updated = await tx.authConfig.updateMany({
       where: { id: 1, revision: config.revision },

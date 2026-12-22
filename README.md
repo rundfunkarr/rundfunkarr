@@ -502,7 +502,10 @@ oder den bereits verwendeten `npx prisma db push`-Ablauf ausführen.
 `docker exec rundfunkarr node /app/scripts/reset-auth.mjs --confirm`.
 Das deaktiviert die Anmeldung, löscht das Passwort, widerruft alle Sitzungen und
 ersetzt den Integrationsschlüssel. Danach im vertrauenswürdigen Netz ein neues
-Konto konfigurieren. Ein Neustart allein löscht keine Anmeldung.
+Konto konfigurieren. Ein Neustart allein löscht keine Anmeldung. Ist
+[Single Sign-on](#single-sign-on-mit-openid-connect) eingerichtet, bleibt die Anmeldung
+auch danach Pflicht. Fällt der Anbieter aus, zusätzlich `OIDC_ISSUER` entfernen und
+den Server neu starten.
 
 ### Single Sign-on mit OpenID Connect
 
@@ -577,6 +580,11 @@ Ablauf und Verhalten:
   Anmeldeseite und Einstellungen den Fehler. Single Sign-on ist dann nicht verfügbar;
   eine neue Anmeldung ist nur mit dem Anmeldeformular möglich, falls es aktiviert und
   nicht durch `OIDC_DISABLE_PASSWORD_LOGIN` abgeschaltet ist.
+- Nach einem Wechsel des Anbieters oder Clients gelten bestehende Sitzungen bis zu
+  ihrem Ablauf weiter. **Sicherheit speichern** meldet alle anderen Sitzungen sofort ab.
+- Ältere Versionen ohne OIDC werten diese Einstellungen nicht aus. Vor einem Downgrade
+  das Anmeldeformular aktivieren, sonst sind Oberfläche und Integrationsschlüssel ohne
+  Anmeldung zugänglich.
 
 ### Web-Oberfläche
 

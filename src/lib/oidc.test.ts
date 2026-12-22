@@ -26,10 +26,11 @@ import { GET as oidcLogin } from "@/app/api/auth/oidc/login/route";
 import { GET as oidcCallback } from "@/app/api/auth/oidc/callback/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { POST as passwordLogin } from "@/app/api/auth/login/route";
-import { GET as getSettings } from "@/app/api/auth/settings/route";
+import { GET as getSettings, POST as saveSettings } from "@/app/api/auth/settings/route";
 import { GET as sessionStatus } from "@/app/api/auth/session/route";
 
 const ISSUER = "https://idp.test";
+const OTHER_ISSUER = "https://new-idp.test";
 const APP = "https://rundfunk.test";
 const CLIENT_ID = "rundfunkarr";
 const CLIENT_SECRET = "test-only-oidc-client-secret-value";
@@ -51,6 +52,8 @@ interface Overrides {
   endSession?: boolean;
   /** Enforce the method the client is registered with, as Authelia does. */
   registeredAuthMethod?: string;
+  /** Serve the metadata of another provider. */
+  issuer?: string;
   /** Runs while the callback waits for the token endpoint. */
   duringTokenRequest?: () => Promise<unknown>;
 }
@@ -74,16 +77,17 @@ function json(body: unknown, status = 200) {
 async function provider(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const req = input instanceof Request ? input : new Request(input, init);
   const url = new URL(req.url);
-  if (url.origin !== ISSUER) throw new Error(`unexpected request to ${url.href}`);
+  const issuer = idp.overrides.issuer ?? ISSUER;
+  if (url.origin !== issuer) throw new Error(`unexpected request to ${url.href}`);
   switch (url.pathname) {
     case "/.well-known/openid-configuration":
       return json({
-        issuer: ISSUER,
-        authorization_endpoint: `${ISSUER}/authorize`,
-        token_endpoint: `${ISSUER}/token`,
-        userinfo_endpoint: `${ISSUER}/userinfo`,
-        jwks_uri: `${ISSUER}/jwks`,
-        ...(idp.overrides.endSession === false ? {} : { end_session_endpoint: `${ISSUER}/logout` }),
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        userinfo_endpoint: `${issuer}/userinfo`,
+        jwks_uri: `${issuer}/jwks`,
+        ...(idp.overrides.endSession === false ? {} : { end_session_endpoint: `${issuer}/logout` }),
         response_types_supported: ["code"],
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
@@ -748,6 +752,23 @@ describe("logout", () => {
     expect(setCookieHeader(response, SESSION_COOKIE)).toContain("Expires=Thu, 01 Jan 1970");
   });
 
+  it.each<[string, () => void]>([
+    ["provider", () => (idp.overrides.issuer = OTHER_ISSUER)],
+    ["client", () => vi.stubEnv("OIDC_CLIENT_ID", "other-client")],
+  ])("keeps the ID token private after the %s was replaced", async (name, replace) => {
+    enableOidc();
+    const token = cookieValue(await signInWithOidc(), SESSION_COOKIE)!;
+    replace();
+    if (name === "provider") vi.stubEnv("OIDC_ISSUER", OTHER_ISSUER);
+    const response = await logout(
+      request("/api/auth/logout", { method: "POST", headers: { cookie: token } })
+    );
+    const target = new URL((await response.json()).redirectTo);
+    expect(target.pathname).toBe("/logout");
+    expect(target.searchParams.has("id_token_hint")).toBe(false);
+    expect(await db.prisma.authSession.count()).toBe(0);
+  });
+
   it("falls back to the login page without an end_session_endpoint", async () => {
     enableOidc();
     idp.overrides.endSession = false;
@@ -825,6 +846,27 @@ describe("password login next to OIDC", () => {
     });
     expect(body.passwordLoginDisabled).toBe(false);
     expect(JSON.stringify(body)).not.toContain(CLIENT_SECRET);
+  });
+
+  it("does not extend an OIDC session when the settings are saved", async () => {
+    enableOidc();
+    const token = cookieValue(await signInWithOidc(), SESSION_COOKIE)!;
+    const expiresAt = new Date(Date.now() + 60_000);
+    await db.prisma.authSession.updateMany({ data: { expiresAt } });
+    const response = await saveSettings(
+      request("/api/auth/settings", {
+        method: "POST",
+        headers: { cookie: token },
+        body: JSON.stringify({ enabled: false, username: "" }),
+      })
+    );
+    expect(response.status).toBe(200);
+    const session = await db.prisma.authSession.findFirstOrThrow();
+    expect(session.method).toBe("oidc");
+    expect(session.expiresAt).toEqual(expiresAt);
+    expect(setCookieHeader(response, SESSION_COOKIE)).toContain(
+      `Expires=${expiresAt.toUTCString()}`
+    );
   });
 
   it("reports a disabled password login even with a broken OIDC configuration", async () => {
