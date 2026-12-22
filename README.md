@@ -347,6 +347,16 @@ npm start
 | `NOTIFY_GOTIFY_URL`, `NOTIFY_GOTIFY_TOKEN` | Gotify-Server und App-Token | leer |
 | `NOTIFY_DISCORD_WEBHOOK_URL` | Discord-Webhook-Adresse | leer |
 | `POST_PROCESS_SCRIPTS_DIR` | Ordner für Post-Processing-Skripte | `scripts` neben der Datenbank (Docker: `/app/prisma/data/scripts`) |
+| `AUTH_PUBLIC_URL` | Öffentlicher Ursprung hinter einem Reverse Proxy, z. B. `https://rundfunk.example.com`; siehe [Optionale Anmeldung](#optionale-anmeldung) | leer |
+| `OIDC_ISSUER` | Aussteller-Adresse des OIDC-Anbieters; aktiviert [Single Sign-on](#single-sign-on-mit-openid-connect) | leer (OIDC aus) |
+| `OIDC_CLIENT_ID` | Client-ID der Anwendung beim Anbieter | leer |
+| `OIDC_CLIENT_SECRET` | Client-Secret; leer lassen für öffentliche Clients (nur PKCE) | leer |
+| `OIDC_TOKEN_AUTH_METHOD` | Anmeldung des Clients am Token-Endpunkt: `client_secret_basic` oder `client_secret_post` | leer (nach Angabe des Anbieters, bevorzugt `client_secret_post`) |
+| `OIDC_REDIRECT_URL` | Weiterleitungsadresse, Pfad `/api/auth/oidc/callback`; gleiche Adresse wie `AUTH_PUBLIC_URL`, falls beide gesetzt sind | `$AUTH_PUBLIC_URL/api/auth/oidc/callback` |
+| `OIDC_SCOPES` | Angefragte Scopes (`openid` wird immer ergänzt) | `openid profile email groups` |
+| `OIDC_ALLOWED_GROUPS` | Kommagetrennte Gruppen aus dem `groups`-Claim, die Zugriff erhalten | leer (alle Konten) |
+| `OIDC_AUTO_REDIRECT` | Nicht angemeldete Seitenaufrufe direkt zum Anbieter weiterleiten | `true` |
+| `OIDC_DISABLE_PASSWORD_LOGIN` | Passwort-Anmeldung abschalten, solange OIDC konfiguriert ist | `false` |
 | `DIAGNOSTICS_ADMIN_KEY` | Admin-Schlüssel für Diagnose, Verbindungstest und Protokoll einschließlich Export; mindestens 32 Zeichen | leer (Zugriff gesperrt) |
 | `LOG_LEVEL` | Mindeststufe für Server-Logs und das Protokoll: `debug`, `info`, `warn` oder `error` | `info` |
 | `RULESET_REGEX_TIMEOUT_MS` | Maximale Laufzeit eines regulären Ausdrucks in Rulesets (10–10000) | `100` |
@@ -492,7 +502,89 @@ oder den bereits verwendeten `npx prisma db push`-Ablauf ausführen.
 `docker exec rundfunkarr node /app/scripts/reset-auth.mjs --confirm`.
 Das deaktiviert die Anmeldung, löscht das Passwort, widerruft alle Sitzungen und
 ersetzt den Integrationsschlüssel. Danach im vertrauenswürdigen Netz ein neues
-Konto konfigurieren. Ein Neustart allein löscht keine Anmeldung.
+Konto konfigurieren. Ein Neustart allein löscht keine Anmeldung. Ist
+[Single Sign-on](#single-sign-on-mit-openid-connect) eingerichtet, bleibt die Anmeldung
+auch danach Pflicht. Fällt der Anbieter aus, zusätzlich `OIDC_ISSUER` entfernen und
+den Server neu starten.
+
+### Single Sign-on mit OpenID Connect
+
+Statt oder zusätzlich zum Anmeldeformular kann sich RundfunkArr an einen
+OpenID-Connect-Anbieter wie [Pocket ID](https://pocket-id.org), Authentik, Authelia
+oder Keycloak anbinden. Die Konfiguration erfolgt ausschließlich über
+Umgebungsvariablen (siehe Tabelle oben); das Client-Secret wird weder in der
+Datenbank gespeichert noch protokolliert. Die Endpunkte des Anbieters werden über
+`$OIDC_ISSUER/.well-known/openid-configuration` ermittelt.
+
+1. Beim Anbieter einen Client anlegen und als Weiterleitungsadresse
+   `https://rundfunk.example.com/api/auth/oidc/callback` eintragen, als Adresse nach
+   dem Abmelden (Post-Logout-Redirect) `https://rundfunk.example.com/login`.
+2. In der Serverumgebung setzen, z. B. in `.env`:
+
+   ```bash
+   AUTH_PUBLIC_URL=https://rundfunk.example.com
+   OIDC_ISSUER=https://id.example.com
+   OIDC_CLIENT_ID=…
+   OIDC_CLIENT_SECRET=…
+   # optional: nur Mitglieder dieser Gruppen
+   OIDC_ALLOWED_GROUPS=rundfunkarr
+   ```
+
+3. Bei nativer Installation `npx prisma migrate deploy` ausführen, dann den Server
+   neu starten.
+
+**Ohne `OIDC_ALLOWED_GROUPS` erhält jedes Konto, das sich beim Anbieter für diesen
+Client anmelden darf, vollen Zugriff auf Oberfläche und Einstellungen.** Bei einem
+Anbieter mit mehreren Konten deshalb die Gruppen setzen oder den Zugriff auf den
+Client beim Anbieter einschränken.
+
+Manche Anbieter akzeptieren am Token-Endpunkt nur die Methode, die beim Client
+eingetragen ist. Authelia verwendet dafür standardmäßig `client_secret_basic`; dann
+`OIDC_TOKEN_AUTH_METHOD=client_secret_basic` setzen oder in Authelia beim Client
+`token_endpoint_auth_method: client_secret_post` eintragen.
+
+Ablauf und Verhalten:
+
+- Ohne gültige Sitzung leitet jede Seite direkt zum Anbieter weiter; nach der
+  Anmeldung geht es zur ursprünglich aufgerufenen Seite zurück. Mit
+  `OIDC_AUTO_REDIRECT=false` erscheint stattdessen die Anmeldeseite mit einer
+  Schaltfläche für Single Sign-on.
+- Die Anmeldung läuft immer über die Adresse aus `OIDC_REDIRECT_URL` bzw.
+  `AUTH_PUBLIC_URL`. Wer RundfunkArr über eine andere Adresse öffnet, etwa die
+  IP-Adresse im lokalen Netz, wird zuerst dorthin weitergeleitet und bleibt nach der
+  Anmeldung dort.
+- Verwendet wird der Authorization Code Flow mit PKCE, `state` und `nonce`.
+  Das ID-Token wird auf Aussteller, Audience, Ablauf und Signatur (JWKS des
+  Anbieters) geprüft. Die Sitzung entspricht der des Anmeldeformulars
+  (serverseitig, HttpOnly- und SameSite=Strict-Cookie) und läuft nach 12 Stunden ab.
+- Mit `OIDC_ALLOWED_GROUPS` erhalten nur Konten Zugriff, deren `groups`-Claim eine
+  der Gruppen enthält (exakter Vergleich). Fehlt der Claim im ID-Token, wird der
+  Userinfo-Endpunkt gefragt. Andere Konten sehen eine Seite „Kein Zugriff“ (HTTP 403)
+  mit der Möglichkeit, sich beim Anbieter abzumelden. Gruppen werden bei der
+  Anmeldung geprüft; Änderungen wirken ab der nächsten Anmeldung.
+- Abmelden beendet die lokale Sitzung und, wenn der Anbieter einen
+  `end_session_endpoint` anbietet, auch die Sitzung beim Anbieter.
+- Das Anmeldeformular bleibt als Ausweichweg unter `/login` nutzbar, falls es
+  aktiviert ist. `OIDC_DISABLE_PASSWORD_LOGIN=true` schaltet es ab. Bestehende
+  Passwort-Sitzungen werden abgewiesen, solange die Variable gesetzt ist; ohne sie
+  gelten sie bis zu ihrem Ablauf wieder.
+- Sonarr, Radarr und Prowlarr sind nicht betroffen: Newznab (`/api/newznab`),
+  SABnzbd (`/api`, `/api/download`) und signierte NZB-Links funktionieren weiterhin
+  ausschließlich mit dem Integrationsschlüssel. `/api/health` bleibt öffentlich.
+- War die Anmeldung vorher deaktiviert, war der Integrationsschlüssel ohne
+  Anmeldung lesbar. Er wird deshalb beim ersten Start mit OIDC ersetzt; den neuen
+  Wert unter **Einstellungen → Allgemein → Sicherheit** abrufen und in den
+  verbundenen Anwendungen eintragen.
+- Die Sicherheitseinstellungen zeigen den OIDC-Zustand (Aussteller, erlaubte
+  Gruppen, Optionen) schreibgeschützt an. Ist die Konfiguration unvollständig, nennen
+  Anmeldeseite und Einstellungen den Fehler. Single Sign-on ist dann nicht verfügbar;
+  eine neue Anmeldung ist nur mit dem Anmeldeformular möglich, falls es aktiviert und
+  nicht durch `OIDC_DISABLE_PASSWORD_LOGIN` abgeschaltet ist.
+- Nach einem Wechsel des Anbieters oder Clients gelten bestehende Sitzungen bis zu
+  ihrem Ablauf weiter. **Sicherheit speichern** meldet alle anderen Sitzungen sofort ab.
+- Ältere Versionen ohne OIDC werten diese Einstellungen nicht aus. Vor einem Downgrade
+  das Anmeldeformular aktivieren, sonst sind Oberfläche und Integrationsschlüssel ohne
+  Anmeldung zugänglich.
 
 ### Web-Oberfläche
 

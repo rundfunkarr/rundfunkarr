@@ -12,6 +12,16 @@ services:
       - DIAGNOSTICS_ADMIN_KEY=${DIAGNOSTICS_ADMIN_KEY:-}
       - AUTH_PUBLIC_URL=${AUTH_PUBLIC_URL:-}
       - AUTH_COOKIE_SECURE=${AUTH_COOKIE_SECURE:-false}
+      # Optional single sign-on (OpenID Connect); see README
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_TOKEN_AUTH_METHOD=${OIDC_TOKEN_AUTH_METHOD:-}
+      - OIDC_REDIRECT_URL=${OIDC_REDIRECT_URL:-}
+      - OIDC_SCOPES=${OIDC_SCOPES:-}
+      - OIDC_ALLOWED_GROUPS=${OIDC_ALLOWED_GROUPS:-}
+      - OIDC_AUTO_REDIRECT=${OIDC_AUTO_REDIRECT:-}
+      - OIDC_DISABLE_PASSWORD_LOGIN=${OIDC_DISABLE_PASSWORD_LOGIN:-}
     volumes:
       - ./data:/app/prisma/data          # Database persistence
       - ./downloads:/app/downloads        # Temporary download folder

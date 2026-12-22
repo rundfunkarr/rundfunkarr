@@ -5,22 +5,29 @@ import {
   readAuthJson,
   authResponse,
   ensureAuthConfig,
-  getAuthConfig,
+  isAuthRequired,
+  loadAuthConfig,
   requireSession,
   saveAuthConfig,
   setSessionCookie,
   clearSessionCookie,
 } from "@/lib/auth";
 import type { AuthConfig } from "@prisma/client";
+import { describeOidc, isPasswordLoginDisabled } from "@/lib/oidc-config";
 const publicSettings = (config: AuthConfig) => ({
   enabled: config.enabled,
   username: config.username,
   hasPassword: !!config.passwordHash,
   apiKey: config.apiKey,
+  // Login required by the password form or by OIDC.
+  required: isAuthRequired(config),
+  passwordLoginDisabled: isPasswordLoginDisabled(),
+  // Read-only: OIDC is configured through environment variables only.
+  oidc: describeOidc(),
 });
 export async function GET(request: NextRequest) {
   try {
-    await requireSession(request, await getAuthConfig());
+    await requireSession(request, await loadAuthConfig());
     return NextResponse.json(publicSettings(await ensureAuthConfig()), {
       headers: { "Cache-Control": "no-store" },
     });
@@ -37,7 +44,7 @@ const schema = z.object({
 });
 export async function POST(request: NextRequest) {
   try {
-    await requireSession(request, await getAuthConfig());
+    await requireSession(request, await loadAuthConfig());
     if (!request.headers.get("Content-Type")?.startsWith("application/json"))
       throw new AuthError("Ungültiges Datenformat.", 400);
     const input = schema.safeParse(await readAuthJson(request));

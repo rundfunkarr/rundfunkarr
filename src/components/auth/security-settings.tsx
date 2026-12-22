@@ -8,11 +8,65 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/shared/field";
 import { Notice } from "@/components/shared/notice";
 
+type OidcStatus =
+  | { configured: false }
+  | { configured: true; error: string }
+  | {
+      configured: true;
+      issuer: string;
+      redirectUrl: string;
+      scopes: string;
+      allowedGroups: string[];
+      autoRedirect: boolean;
+      passwordLoginDisabled: boolean;
+    };
 interface AuthSettings {
   enabled: boolean;
   username: string;
   hasPassword: boolean;
   apiKey: string;
+  required: boolean;
+  /** OIDC_DISABLE_PASSWORD_LOGIN, also known when the OIDC configuration is broken. */
+  passwordLoginDisabled: boolean;
+  oidc: OidcStatus;
+}
+
+function OidcSummary({ oidc }: { oidc: OidcStatus }) {
+  if (!oidc.configured)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Nicht konfiguriert. Single Sign-on wird über die Umgebungsvariablen <code>OIDC_*</code>{" "}
+        eingerichtet.
+      </p>
+    );
+  if ("error" in oidc)
+    return (
+      <Notice tone="danger">
+        Konfiguriert, aber unvollständig: {oidc.error} Single Sign-on ist nicht verfügbar, bis die
+        Konfiguration korrigiert ist.
+      </Notice>
+    );
+  const rows: [string, string][] = [
+    ["Aussteller", oidc.issuer],
+    ["Weiterleitungsadresse", oidc.redirectUrl],
+    ["Scopes", oidc.scopes],
+    [
+      "Erlaubte Gruppen",
+      oidc.allowedGroups.length ? oidc.allowedGroups.join(", ") : "Alle Konten des Anbieters",
+    ],
+    ["Automatische Weiterleitung", oidc.autoRedirect ? "Ja" : "Nein"],
+    ["Passwort-Anmeldung", oidc.passwordLoginDisabled ? "Deaktiviert" : "Als Ausweichweg möglich"],
+  ];
+  return (
+    <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[max-content_1fr]">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="min-w-0 break-all font-mono text-xs leading-5">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 export function SecuritySettings() {
   const [saved, setSaved] = useState<AuthSettings | null>(null);
@@ -68,13 +122,16 @@ export function SecuritySettings() {
       setCurrentPassword("");
       setRegenerateApiKey(false);
       setVisible(false);
+      const newKey =
+        data.required && data.apiKey !== saved?.apiKey
+          ? " Ein neuer Integrationsschlüssel wurde erzeugt. Bitte in Sonarr/Radarr übernehmen."
+          : "";
       setMessage(
-        data.enabled
-          ? "Anmeldung aktiviert. Andere Sitzungen wurden abgemeldet." +
-              (data.apiKey !== saved?.apiKey
-                ? " Ein neuer Integrationsschlüssel wurde erzeugt. Bitte in Sonarr/Radarr übernehmen."
-                : "")
-          : "Anmeldung deaktiviert."
+        (data.enabled
+          ? "Anmeldung aktiviert. Andere Sitzungen wurden abgemeldet."
+          : data.oidc.configured
+            ? "Anmeldeformular deaktiviert. Andere Sitzungen wurden abgemeldet."
+            : "Anmeldung deaktiviert.") + newKey
       );
       window.dispatchEvent(new Event("auth-changed"));
     } catch (e) {
@@ -92,6 +149,12 @@ export function SecuritySettings() {
       <CardContent>
         {!saved && !error && <p className="text-sm text-muted-foreground">Wird geladen…</p>}
         {saved && (
+          <section className="mb-6 space-y-3 rounded-md border p-3">
+            <h3 className="text-sm font-medium">Single Sign-on (OIDC)</h3>
+            <OidcSummary oidc={saved.oidc} />
+          </section>
+        )}
+        {saved && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -104,10 +167,12 @@ export function SecuritySettings() {
               className="max-w-sm"
               hint={
                 enabled
-                  ? saved.enabled
+                  ? saved.required
                     ? "Die Anmeldung gilt für alle Adressen, auch im lokalen Netz. Sonarr/Radarr verwenden den Integrationsschlüssel unten."
                     : "Beim Aktivieren wird ein neuer Integrationsschlüssel erzeugt. Nach dem Speichern in Sonarr/Radarr eintragen; bisherige Schlüssel und NZB-Links werden ungültig. Die Anmeldung gilt auch im lokalen Netz."
-                  : "Oberfläche und APIs sind ohne Anmeldung zugänglich. Nur in einem vertrauenswürdigen Netzwerk betreiben."
+                  : saved.oidc.configured
+                    ? "Kein Anmeldeformular; die Anmeldung erfolgt über Single Sign-on."
+                    : "Oberfläche und APIs sind ohne Anmeldung zugänglich. Nur in einem vertrauenswürdigen Netzwerk betreiben."
               }
             >
               {(id) => (
@@ -122,6 +187,12 @@ export function SecuritySettings() {
                 </Select>
               )}
             </Field>
+            {enabled && saved.passwordLoginDisabled && (
+              <Notice tone="warn">
+                Die Anmeldung mit Passwort ist durch die Server-Konfiguration deaktiviert
+                (OIDC_DISABLE_PASSWORD_LOGIN).
+              </Notice>
+            )}
             {enabled && (
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Benutzername" className="sm:col-span-2">
@@ -170,7 +241,7 @@ export function SecuritySettings() {
                 </Field>
               </div>
             )}
-            {saved.enabled && (
+            {saved.required && (
               <div className="space-y-3 rounded-md border p-3">
                 <Field
                   label="Integrationsschlüssel"

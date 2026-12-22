@@ -100,6 +100,12 @@ for column in priority attempts nextRetryAt mediaMetadata warning subtitleArtifa
     add_column Download "$column" "$definition"
 done
 add_column TvdbSeries image TEXT
+add_column AuthSession method "TEXT NOT NULL DEFAULT 'password'"
+add_column AuthSession idToken TEXT
+if ! su-exec "$USER_NAME" sqlite3 "$DB_PATH" "SELECT name FROM pragma_table_info('AuthConfig');" | grep -qx apiKeyProtected; then
+    # Keys of installations with active login were never publicly readable.
+    su-exec "$USER_NAME" sqlite3 "$DB_PATH" "ALTER TABLE AuthConfig ADD COLUMN apiKeyProtected BOOLEAN NOT NULL DEFAULT false; UPDATE AuthConfig SET apiKeyProtected = enabled;"
+fi
 
 MISSING_TABLES=""
 for table in TvdbSeries TvdbEpisode Download Config GeneratedRuleset TopicCategory SearchSubscription SubscriptionMatch AuthConfig AuthSession WebsitePreview; do

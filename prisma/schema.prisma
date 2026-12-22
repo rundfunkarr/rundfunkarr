@@ -74,12 +74,17 @@ model AuthConfig {
   revision          String
   failedLogins      Int       @default(0)
   loginBlockedUntil DateTime?
+  // Created or rotated while login was required, so it was never readable
+  // through the unauthenticated settings API.
+  apiKeyProtected   Boolean   @default(false)
 }
 
 model AuthSession {
   tokenHash String   @id
   revision  String
   expiresAt DateTime
+  method    String   @default("password") // "password" | "oidc"
+  idToken   String?  // OIDC only: id_token_hint for RP-initiated logout
 
   @@index([expiresAt])
 }
