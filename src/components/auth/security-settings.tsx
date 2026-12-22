@@ -167,7 +167,7 @@ export function SecuritySettings() {
               className="max-w-sm"
               hint={
                 enabled
-                  ? saved.enabled
+                  ? saved.required
                     ? "Die Anmeldung gilt für alle Adressen, auch im lokalen Netz. Sonarr/Radarr verwenden den Integrationsschlüssel unten."
                     : "Beim Aktivieren wird ein neuer Integrationsschlüssel erzeugt. Nach dem Speichern in Sonarr/Radarr eintragen; bisherige Schlüssel und NZB-Links werden ungültig. Die Anmeldung gilt auch im lokalen Netz."
                   : saved.oidc.configured

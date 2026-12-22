@@ -93,6 +93,12 @@ export function getOidcSettings(env: Env = process.env): OidcSettings | null {
   const redirectUrl = explicitRedirect
     ? httpUrl("OIDC_REDIRECT_URL", explicitRedirect)
     : new URL(OIDC_CALLBACK_PATH, httpUrl("AUTH_PUBLIC_URL", publicUrl!).origin);
+  // After the login the browser stays on the redirect URL's origin, while the
+  // origin check for settings and logout only accepts AUTH_PUBLIC_URL.
+  if (publicUrl && httpUrl("AUTH_PUBLIC_URL", publicUrl).origin !== redirectUrl.origin)
+    throw new OidcConfigError(
+      "OIDC_REDIRECT_URL und AUTH_PUBLIC_URL müssen dieselbe Adresse verwenden."
+    );
   if (redirectUrl.pathname !== OIDC_CALLBACK_PATH || redirectUrl.search || redirectUrl.hash)
     throw new OidcConfigError(`OIDC_REDIRECT_URL muss auf ${OIDC_CALLBACK_PATH} zeigen.`);
 

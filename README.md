@@ -352,7 +352,7 @@ npm start
 | `OIDC_CLIENT_ID` | Client-ID der Anwendung beim Anbieter | leer |
 | `OIDC_CLIENT_SECRET` | Client-Secret; leer lassen für öffentliche Clients (nur PKCE) | leer |
 | `OIDC_TOKEN_AUTH_METHOD` | Anmeldung des Clients am Token-Endpunkt: `client_secret_basic` oder `client_secret_post` | leer (nach Angabe des Anbieters, bevorzugt `client_secret_post`) |
-| `OIDC_REDIRECT_URL` | Weiterleitungsadresse, Pfad `/api/auth/oidc/callback` | `$AUTH_PUBLIC_URL/api/auth/oidc/callback` |
+| `OIDC_REDIRECT_URL` | Weiterleitungsadresse, Pfad `/api/auth/oidc/callback`; gleiche Adresse wie `AUTH_PUBLIC_URL`, falls beide gesetzt sind | `$AUTH_PUBLIC_URL/api/auth/oidc/callback` |
 | `OIDC_SCOPES` | Angefragte Scopes (`openid` wird immer ergänzt) | `openid profile email groups` |
 | `OIDC_ALLOWED_GROUPS` | Kommagetrennte Gruppen aus dem `groups`-Claim, die Zugriff erhalten | leer (alle Konten) |
 | `OIDC_AUTO_REDIRECT` | Nicht angemeldete Seitenaufrufe direkt zum Anbieter weiterleiten | `true` |

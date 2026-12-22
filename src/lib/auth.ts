@@ -223,14 +223,23 @@ function newSession(revision: string, remember = false, origin = PASSWORD_SESSIO
     data: { tokenHash: tokenHash(token), revision, expiresAt, ...origin },
   };
 }
-/** Starts a session after a successful OIDC login. */
-export async function createOidcSession(idToken: string | undefined) {
-  const config = await loadAuthConfig();
-  if (!config) throw new AuthError("Die Anmeldung ist vorübergehend nicht verfügbar.", 503);
-  const session = newSession(config.revision, false, { method: "oidc", idToken: idToken || null });
-  await prisma.authSession.deleteMany({ where: { expiresAt: { lte: new Date() } } });
-  await prisma.authSession.create({ data: session.data });
-  return session;
+/**
+ * Starts a session after a successful OIDC login. Returns null when the security
+ * settings were saved since the login was checked against the given revision.
+ */
+export async function createOidcSession(idToken: string | undefined, revision: string) {
+  const session = newSession(revision, false, { method: "oidc", idToken: idToken || null });
+  return prisma.$transaction(async (tx) => {
+    // Writing first takes SQLite's write lock, so no save can slip in before the insert.
+    const current = await tx.authConfig.updateMany({
+      where: { id: 1, revision },
+      data: { revision },
+    });
+    if (!current.count) return null;
+    await tx.authSession.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+    await tx.authSession.create({ data: session.data });
+    return session;
+  });
 }
 export function setSessionCookie(
   response: NextResponse,

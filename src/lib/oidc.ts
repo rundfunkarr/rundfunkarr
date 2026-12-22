@@ -205,6 +205,14 @@ const retryLink = (returnTo = "/") => ({
   label: "Erneut anmelden",
 });
 
+const expiredPage = (returnTo?: string) =>
+  page(
+    400,
+    "Anmeldung abgelaufen",
+    "Die Anmeldung ist abgelaufen oder wurde in einem anderen Tab neu gestartet.",
+    { link: retryLink(returnTo) }
+  );
+
 // openid-client wraps the specific failure ("response parameter iss missing",
 // "JWT signature verification failed", ...) in a generic error. Follow the cause
 // chain, but only through messages: the attached details can contain tokens.
@@ -347,12 +355,7 @@ async function handleCallback(request: NextRequest, settings: OidcSettings) {
   const transaction = readTransaction(request, authConfig.revision);
   if (!transaction) {
     log.warn("OIDC callback without a valid login transaction");
-    return page(
-      400,
-      "Anmeldung abgelaufen",
-      "Die Anmeldung ist abgelaufen oder wurde in einem anderen Tab neu gestartet.",
-      { link: retryLink() }
-    );
+    return expiredPage();
   }
   const providerError = params.get("error");
   if (providerError) {
@@ -411,7 +414,11 @@ async function handleCallback(request: NextRequest, settings: OidcSettings) {
     }
   }
 
-  const session = await createOidcSession(tokens.id_token);
+  const session = await createOidcSession(tokens.id_token, authConfig.revision);
+  if (!session) {
+    log.warn("OIDC login discarded: the security settings changed in the meantime");
+    return expiredPage(transaction.returnTo);
+  }
   log.info(`OIDC login: ${account}`);
   // The session cookie is SameSite=Strict and this response belongs to a navigation
   // started on the provider's site. A same-site follow-up navigation makes the

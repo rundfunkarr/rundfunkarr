@@ -51,6 +51,8 @@ interface Overrides {
   endSession?: boolean;
   /** Enforce the method the client is registered with, as Authelia does. */
   registeredAuthMethod?: string;
+  /** Runs while the callback waits for the token endpoint. */
+  duringTokenRequest?: () => Promise<unknown>;
 }
 const idp = {
   key: undefined as unknown as CryptoKey,
@@ -92,6 +94,7 @@ async function provider(input: RequestInfo | URL, init?: RequestInit): Promise<R
       return json({ keys: [{ ...idp.jwk, kid: "k1", alg: "RS256", use: "sig" }] });
     case "/token": {
       idp.tokenRequests++;
+      await idp.overrides.duringTokenRequest?.();
       const body = new URLSearchParams(await req.text());
       const basic = req.headers.get("authorization")?.match(/^Basic (.+)$/)?.[1];
       const [id, secret] = basic
@@ -263,6 +266,16 @@ describe("configuration", () => {
     expect(settings.tokenAuthMethod).toBeUndefined();
   });
 
+  it("accepts both addresses when they share an origin", () => {
+    const settings = getOidcSettings({
+      OIDC_ISSUER: ISSUER,
+      OIDC_CLIENT_ID: CLIENT_ID,
+      AUTH_PUBLIC_URL: `${APP}/`,
+      OIDC_REDIRECT_URL: `${APP}/api/auth/oidc/callback`,
+    })!;
+    expect(settings.redirectUrl.origin).toBe(APP);
+  });
+
   it("reads explicit values", () => {
     const settings = getOidcSettings({
       OIDC_ISSUER: ISSUER,
@@ -289,6 +302,16 @@ describe("configuration", () => {
     [
       { OIDC_ISSUER: ISSUER, OIDC_CLIENT_ID: CLIENT_ID, OIDC_REDIRECT_URL: `${APP}/elsewhere` },
       "/api/auth/oidc/callback",
+    ],
+    [
+      // Settings and logout would answer 403 on the redirect URL's origin.
+      {
+        OIDC_ISSUER: ISSUER,
+        OIDC_CLIENT_ID: CLIENT_ID,
+        AUTH_PUBLIC_URL: APP,
+        OIDC_REDIRECT_URL: "https://other.test/api/auth/oidc/callback",
+      },
+      "AUTH_PUBLIC_URL",
     ],
     [
       {
@@ -580,6 +603,26 @@ describe("callback", () => {
     );
     expect(response.status).toBe(400);
     expect(idp.tokenRequests).toBe(0);
+  });
+
+  it.each([
+    ["before the callback", false],
+    ["while the callback waits for the provider", true],
+  ])("discards a login when the security settings are saved %s", async (_name, during) => {
+    enableOidc();
+    const save = () =>
+      db.prisma.authConfig.update({ where: { id: 1 }, data: { revision: "saved-meanwhile" } });
+    if (during) idp.overrides.duringTokenRequest = save;
+    const start = await oidcLogin(request("/api/auth/oidc/login?returnTo=%2Fshows"));
+    const callback = authorize(start.headers.get("location")!);
+    if (!during) await save();
+    const response = await oidcCallback(
+      request(callback.href, { headers: { cookie: cookieValue(start, "rundfunkarr-oidc")! } })
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Anmeldung abgelaufen");
+    expect(cookieValue(response, SESSION_COOKIE)).toBeUndefined();
+    expect(await db.prisma.authSession.count()).toBe(0);
   });
 
   it("authenticates with client_secret_post by default when the provider offers it", async () => {
