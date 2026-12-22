@@ -26,7 +26,8 @@ interface AuthSettings {
   hasPassword: boolean;
   apiKey: string;
   required: boolean;
-  passwordLoginAllowed: boolean;
+  /** OIDC_DISABLE_PASSWORD_LOGIN, also known when the OIDC configuration is broken. */
+  passwordLoginDisabled: boolean;
   oidc: OidcStatus;
 }
 
@@ -41,7 +42,7 @@ function OidcSummary({ oidc }: { oidc: OidcStatus }) {
   if ("error" in oidc)
     return (
       <Notice tone="danger">
-        Konfiguriert, aber unvollständig: {oidc.error} Die Oberfläche bleibt gesperrt, bis die
+        Konfiguriert, aber unvollständig: {oidc.error} Single Sign-on ist nicht verfügbar, bis die
         Konfiguration korrigiert ist.
       </Notice>
     );
@@ -186,7 +187,7 @@ export function SecuritySettings() {
                 </Select>
               )}
             </Field>
-            {enabled && saved.oidc.configured && !saved.passwordLoginAllowed && (
+            {enabled && saved.passwordLoginDisabled && (
               <Notice tone="warn">
                 Die Anmeldung mit Passwort ist durch die Server-Konfiguration deaktiviert
                 (OIDC_DISABLE_PASSWORD_LOGIN).

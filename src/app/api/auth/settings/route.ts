@@ -6,7 +6,6 @@ import {
   authResponse,
   ensureAuthConfig,
   isAuthRequired,
-  isPasswordLoginAllowed,
   loadAuthConfig,
   requireSession,
   saveAuthConfig,
@@ -14,7 +13,7 @@ import {
   clearSessionCookie,
 } from "@/lib/auth";
 import type { AuthConfig } from "@prisma/client";
-import { describeOidc } from "@/lib/oidc-config";
+import { describeOidc, isPasswordLoginDisabled } from "@/lib/oidc-config";
 const publicSettings = (config: AuthConfig) => ({
   enabled: config.enabled,
   username: config.username,
@@ -22,7 +21,7 @@ const publicSettings = (config: AuthConfig) => ({
   apiKey: config.apiKey,
   // Login required by the password form or by OIDC.
   required: isAuthRequired(config),
-  passwordLoginAllowed: isPasswordLoginAllowed(config),
+  passwordLoginDisabled: isPasswordLoginDisabled(),
   // Read-only: OIDC is configured through environment variables only.
   oidc: describeOidc(),
 });

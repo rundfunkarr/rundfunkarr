@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { NextRequest } from "next/server";
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "jose";
@@ -49,6 +49,8 @@ interface Overrides {
   userinfo?: Record<string, unknown>;
   key?: CryptoKey;
   endSession?: boolean;
+  /** Enforce the method the client is registered with, as Authelia does. */
+  registeredAuthMethod?: string;
 }
 const idp = {
   key: undefined as unknown as CryptoKey,
@@ -57,6 +59,7 @@ const idp = {
   grants: new Map<string, Grant>(),
   overrides: {} as Overrides,
   tokenRequests: 0,
+  authMethods: [] as string[],
 };
 
 function json(body: unknown, status = 200) {
@@ -94,7 +97,13 @@ async function provider(input: RequestInfo | URL, init?: RequestInit): Promise<R
       const [id, secret] = basic
         ? Buffer.from(basic, "base64").toString().split(":").map(decodeURIComponent)
         : [body.get("client_id"), body.get("client_secret")];
-      if (id !== CLIENT_ID || secret !== CLIENT_SECRET)
+      const method = basic ? "client_secret_basic" : "client_secret_post";
+      idp.authMethods.push(method);
+      if (
+        id !== CLIENT_ID ||
+        secret !== CLIENT_SECRET ||
+        (idp.overrides.registeredAuthMethod ?? method) !== method
+      )
         return json({ error: "invalid_client" }, 401);
       const grant = idp.grants.get(body.get("code") || "");
       idp.grants.delete(body.get("code") || "");
@@ -219,6 +228,7 @@ beforeEach(async () => {
   idp.grants.clear();
   idp.overrides = {};
   idp.tokenRequests = 0;
+  idp.authMethods = [];
   await db.prisma.authSession.deleteMany({});
   await db.prisma.authConfig.deleteMany({});
 });
@@ -250,6 +260,7 @@ describe("configuration", () => {
     expect(settings.autoRedirect).toBe(true);
     expect(settings.disablePasswordLogin).toBe(false);
     expect(settings.clientSecret).toBe("");
+    expect(settings.tokenAuthMethod).toBeUndefined();
   });
 
   it("reads explicit values", () => {
@@ -261,12 +272,14 @@ describe("configuration", () => {
       OIDC_ALLOWED_GROUPS: " admins, media ,,",
       OIDC_AUTO_REDIRECT: "false",
       OIDC_DISABLE_PASSWORD_LOGIN: "true",
+      OIDC_TOKEN_AUTH_METHOD: "client_secret_basic",
     })!;
     expect(settings.redirectUrl.href).toBe("https://other.test/api/auth/oidc/callback");
     expect(settings.scopes).toBe("openid profile groups");
     expect(settings.allowedGroups).toEqual(["admins", "media"]);
     expect(settings.autoRedirect).toBe(false);
     expect(settings.disablePasswordLogin).toBe(true);
+    expect(settings.tokenAuthMethod).toBe("client_secret_basic");
   });
 
   it.each([
@@ -285,6 +298,15 @@ describe("configuration", () => {
         OIDC_AUTO_REDIRECT: "maybe",
       },
       "Wahrheitswert",
+    ],
+    [
+      {
+        OIDC_ISSUER: ISSUER,
+        OIDC_CLIENT_ID: CLIENT_ID,
+        AUTH_PUBLIC_URL: APP,
+        OIDC_TOKEN_AUTH_METHOD: "private_key_jwt",
+      },
+      "OIDC_TOKEN_AUTH_METHOD",
     ],
   ])("rejects incomplete configuration %#", (env, message) => {
     expect(() => getOidcSettings(env)).toThrow(message);
@@ -350,6 +372,63 @@ describe("redirects", () => {
     expect(cookie).toContain("Path=/api/auth/oidc/callback");
     expect(cookie).toContain("Secure");
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each([
+    ["AUTH_PUBLIC_URL", {}],
+    [
+      "OIDC_REDIRECT_URL",
+      { AUTH_PUBLIC_URL: "", OIDC_REDIRECT_URL: `${APP}/api/auth/oidc/callback` },
+    ],
+  ])("starts the login on the host of %s when another address was opened", async (_name, env) => {
+    // The transaction cookie is bound to the host, and the provider returns to
+    // the redirect URL: a cookie set for the LAN address would be missing there.
+    enableOidc(env);
+    const first = await proxy(request("http://192.168.1.5:6767/shows?tab=all"));
+    expect(first.status).toBe(302);
+    expect(first.headers.getSetCookie()).toEqual([]);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    const canonical = new URL(first.headers.get("location")!);
+    expect(canonical.origin + canonical.pathname).toBe(`${APP}/api/auth/oidc/login`);
+
+    const start = await oidcLogin(request(canonical.href));
+    const callback = authorize(start.headers.get("location")!);
+    const response = await oidcCallback(
+      request(callback.href, { headers: { cookie: cookieValue(start, "rundfunkarr-oidc")! } })
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('content="0;url=/shows?tab=all"');
+  });
+
+  it("does not loop behind a reverse proxy that rewrites the Host header", async () => {
+    enableOidc();
+    const headers = { host: "rundfunkarr:6767" };
+    let response = await proxy(request("/shows", { headers }));
+    let hops = 0;
+    while (new URL(response.headers.get("location")!).origin === APP && hops++ < 5)
+      response = await oidcLogin(request(response.headers.get("location")!, { headers }));
+    expect(new URL(response.headers.get("location")!).origin).toBe(ISSUER);
+    expect(cookieValue(response, "rundfunkarr-oidc")).toBeDefined();
+    expect(hops).toBe(2);
+  });
+
+  it("leaves the wrong host even when Next.js makes the first redirect relative", async () => {
+    enableOidc();
+    const lan = "http://192.168.1.5:6767";
+    const first = new URL((await proxy(request(`${lan}/shows`))).headers.get("location")!);
+    const second = await oidcLogin(request(lan + first.pathname + first.search));
+    expect(new URL(second.headers.get("location")!).origin).toBe(APP);
+    expect(second.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("never sends another address to an unsafe return address", async () => {
+    enableOidc();
+    const response = await oidcLogin(
+      request("http://192.168.1.5:6767/api/auth/oidc/login?returnTo=https%3A%2F%2Fevil.test%2F")
+    );
+    const location = new URL(response.headers.get("location")!);
+    expect(location.origin).toBe(APP);
+    expect(location.searchParams.get("returnTo")).toBe("/");
   });
 
   it("uses the login page when automatic redirects are off or for prefetches", async () => {
@@ -485,6 +564,39 @@ describe("callback", () => {
     );
     expect(response.status).toBe(400);
     expect(await db.prisma.authSession.count()).toBe(0);
+  });
+
+  it("does not accept a login transaction signed with the integration key", async () => {
+    await createConfig();
+    enableOidc();
+    const start = await oidcLogin(request("/api/auth/oidc/login"));
+    const callback = authorize(start.headers.get("location")!);
+    const [payload] = cookieValue(start, "rundfunkarr-oidc")!.split("=")[1].split(".");
+    const signature = createHmac("sha256", INTEGRATION_KEY)
+      .update(`oidc-transaction\n${payload}`)
+      .digest("hex");
+    const response = await oidcCallback(
+      request(callback.href, { headers: { cookie: `rundfunkarr-oidc=${payload}.${signature}` } })
+    );
+    expect(response.status).toBe(400);
+    expect(idp.tokenRequests).toBe(0);
+  });
+
+  it("authenticates with client_secret_post by default when the provider offers it", async () => {
+    enableOidc();
+    expect((await signInWithOidc()).status).toBe(200);
+    expect(idp.authMethods).toEqual(["client_secret_post"]);
+  });
+
+  it("uses OIDC_TOKEN_AUTH_METHOD when the client is registered for one method only", async () => {
+    enableOidc();
+    idp.overrides.registeredAuthMethod = "client_secret_basic";
+    expect((await signInWithOidc()).status).toBe(400);
+
+    // Takes effect without waiting for the cached provider metadata to expire.
+    vi.stubEnv("OIDC_TOKEN_AUTH_METHOD", "client_secret_basic");
+    expect((await signInWithOidc()).status).toBe(200);
+    expect(idp.authMethods).toEqual(["client_secret_post", "client_secret_basic"]);
   });
 
   it.each<[string, () => void, { state?: string; nonce?: string }]>([
@@ -668,7 +780,21 @@ describe("password login next to OIDC", () => {
         autoRedirect: true,
       },
     });
+    expect(body.passwordLoginDisabled).toBe(false);
     expect(JSON.stringify(body)).not.toContain(CLIENT_SECRET);
+  });
+
+  it("reports a disabled password login even with a broken OIDC configuration", async () => {
+    enableOidc({ OIDC_DISABLE_PASSWORD_LOGIN: "true" });
+    const token = cookieValue(await signInWithOidc(), SESSION_COOKIE)!;
+    vi.stubEnv("OIDC_CLIENT_ID", "");
+    const response = await getSettings(
+      request("/api/auth/settings", { headers: { cookie: token } })
+    );
+    expect(await response.json()).toMatchObject({
+      passwordLoginDisabled: true,
+      oidc: { configured: true, error: expect.stringContaining("OIDC_CLIENT_ID") },
+    });
   });
 });
 

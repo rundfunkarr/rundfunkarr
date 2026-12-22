@@ -54,11 +54,18 @@ async function discover(settings: OidcSettings) {
   const methods = metadata.token_endpoint_auth_methods_supported;
   // Prefer client_secret_post: client_secret_basic form-encodes the credentials
   // first (RFC 6749), which not every provider decodes. Basic is the OIDC default
-  // when the provider lists no methods.
+  // when the provider lists no methods. The metadata describes the provider, not
+  // this client: some providers (Authelia, Ory Hydra) only accept the method the
+  // client is registered with, so the operator can pin it.
+  const method =
+    settings.tokenAuthMethod ??
+    (!methods ||
+    (!methods.includes("client_secret_post") && methods.includes("client_secret_basic"))
+      ? "client_secret_basic"
+      : "client_secret_post");
   const auth = !settings.clientSecret
     ? client.None()
-    : !methods ||
-        (!methods.includes("client_secret_post") && methods.includes("client_secret_basic"))
+    : method === "client_secret_basic"
       ? client.ClientSecretBasic(settings.clientSecret)
       : client.ClientSecretPost(settings.clientSecret);
   const config = new client.Configuration(metadata, settings.clientId, undefined, auth);
@@ -70,9 +77,12 @@ async function discover(settings: OidcSettings) {
 }
 
 function getClientConfig(settings: OidcSettings) {
-  const key = [settings.issuer.href, settings.clientId, tokenHash(settings.clientSecret)].join(
-    "\n"
-  );
+  const key = [
+    settings.issuer.href,
+    settings.clientId,
+    tokenHash(settings.clientSecret),
+    settings.tokenAuthMethod,
+  ].join("\n");
   if (!discovery || discovery.key !== key || discovery.expiresAt <= Date.now()) {
     const config = discover(settings);
     discovery = { key, expiresAt: Date.now() + DISCOVERY_TTL_MS, config };
@@ -95,6 +105,9 @@ interface Transaction {
   expiresAt: number;
 }
 
+// The key is AuthConfig.revision: random, server-side only and never shown. The
+// integration key would not do, because it is readable in Sonarr, Radarr and the
+// settings. Saving the security settings also invalidates pending logins this way.
 function sign(payload: string, key: string) {
   return createHmac("sha256", key).update(`oidc-transaction\n${payload}`).digest("hex");
 }
@@ -223,6 +236,28 @@ function configErrorPage(error: unknown) {
 // ---------------------------------------------------------------------------
 // Flow
 
+const CANONICAL_PARAM = "canonical";
+
+/**
+ * The transaction cookie only reaches the callback when the login starts on the
+ * redirect URL's host. Returns that host's login address when the browser uses
+ * another one (e.g. a LAN IP), or null when the login can start right here.
+ */
+function canonicalLoginUrl(request: NextRequest, settings: OidcSettings, returnTo: string) {
+  const host = request.headers.get("host") || request.nextUrl.host;
+  if (host.toLowerCase() === settings.redirectUrl.host) return null;
+  // The login route redirects once at most: behind a reverse proxy that rewrites
+  // the Host header, the request looks foreign on the right address, too.
+  const onLoginRoute = request.nextUrl.pathname === OIDC_LOGIN_PATH;
+  if (onLoginRoute && request.nextUrl.searchParams.has(CANONICAL_PARAM)) return null;
+  const url = new URL(OIDC_LOGIN_PATH, settings.redirectUrl.origin);
+  url.searchParams.set("returnTo", returnTo);
+  // Not from proxy.ts: Next.js makes its redirects to the internal address
+  // (http://localhost:<port>) relative, so the browser may still be on the wrong host.
+  if (onLoginRoute) url.searchParams.set(CANONICAL_PARAM, "1");
+  return url;
+}
+
 /** Redirects the browser to the provider's authorization endpoint. */
 export async function startOidcLogin(request: NextRequest, returnTo: string | null) {
   let settings: OidcSettings | null;
@@ -232,6 +267,12 @@ export async function startOidcLogin(request: NextRequest, returnTo: string | nu
     return configErrorPage(error);
   }
   if (!settings) return new NextResponse(null, { status: 404 });
+  const canonical = canonicalLoginUrl(request, settings, safeReturnTo(returnTo));
+  if (canonical) {
+    const response = NextResponse.redirect(canonical, 302);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   try {
     const authConfig = await loadAuthConfig();
     const config = await getClientConfig(settings);
@@ -252,7 +293,7 @@ export async function startOidcLogin(request: NextRequest, returnTo: string | nu
     });
     const response = NextResponse.redirect(url, 302);
     response.headers.set("Cache-Control", "no-store");
-    writeTransaction(response, request, transaction, authConfig!.apiKey);
+    writeTransaction(response, request, transaction, authConfig!.revision);
     return response;
   } catch (error) {
     return configErrorPage(error);
@@ -303,7 +344,7 @@ async function handleCallback(request: NextRequest, settings: OidcSettings) {
   } catch (error) {
     return configErrorPage(error);
   }
-  const transaction = readTransaction(request, authConfig.apiKey);
+  const transaction = readTransaction(request, authConfig.revision);
   if (!transaction) {
     log.warn("OIDC callback without a valid login transaction");
     return page(
@@ -383,7 +424,6 @@ async function handleCallback(request: NextRequest, settings: OidcSettings) {
   return result;
 }
 
-/** Background requests must not start a login transaction or follow a cross-origin redirect. */
 /**
  * Only a top-level page load may start a login at the provider. Starting one
  * replaces the pending transaction cookie, so an image, fetch or prefetch that

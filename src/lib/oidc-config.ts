@@ -4,12 +4,17 @@ export const OIDC_CALLBACK_PATH = "/api/auth/oidc/callback";
 export const OIDC_LOGIN_PATH = "/api/auth/oidc/login";
 const DEFAULT_SCOPES = "openid profile email groups";
 
+const TOKEN_AUTH_METHODS = ["client_secret_basic", "client_secret_post"] as const;
+export type TokenAuthMethod = (typeof TOKEN_AUTH_METHODS)[number];
+
 export interface OidcSettings {
   issuer: URL;
   clientId: string;
   /** Empty for public clients that rely on PKCE alone. Never persisted or logged. */
   clientSecret: string;
   redirectUrl: URL;
+  /** Undefined: chosen from the methods the provider advertises. */
+  tokenAuthMethod?: TokenAuthMethod;
   scopes: string;
   allowedGroups: string[];
   autoRedirect: boolean;
@@ -31,6 +36,17 @@ function flag(value: string | undefined, fallback: boolean) {
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   throw new OidcConfigError(`Ungültiger Wahrheitswert: ${value}`);
+}
+
+function tokenAuthMethod(value: string | undefined): TokenAuthMethod | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const method = TOKEN_AUTH_METHODS.find((candidate) => candidate === normalized);
+  if (!method)
+    throw new OidcConfigError(
+      `OIDC_TOKEN_AUTH_METHOD muss ${TOKEN_AUTH_METHODS.join(" oder ")} sein.`
+    );
+  return method;
 }
 
 function httpUrl(name: string, value: string) {
@@ -88,6 +104,7 @@ export function getOidcSettings(env: Env = process.env): OidcSettings | null {
     clientId,
     clientSecret,
     redirectUrl,
+    tokenAuthMethod: tokenAuthMethod(env.OIDC_TOKEN_AUTH_METHOD),
     scopes: scopes.join(" "),
     allowedGroups: (env.OIDC_ALLOWED_GROUPS || "")
       .split(",")

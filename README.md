@@ -351,6 +351,7 @@ npm start
 | `OIDC_ISSUER` | Aussteller-Adresse des OIDC-Anbieters; aktiviert [Single Sign-on](#single-sign-on-mit-openid-connect) | leer (OIDC aus) |
 | `OIDC_CLIENT_ID` | Client-ID der Anwendung beim Anbieter | leer |
 | `OIDC_CLIENT_SECRET` | Client-Secret; leer lassen für öffentliche Clients (nur PKCE) | leer |
+| `OIDC_TOKEN_AUTH_METHOD` | Anmeldung des Clients am Token-Endpunkt: `client_secret_basic` oder `client_secret_post` | leer (nach Angabe des Anbieters, bevorzugt `client_secret_post`) |
 | `OIDC_REDIRECT_URL` | Weiterleitungsadresse, Pfad `/api/auth/oidc/callback` | `$AUTH_PUBLIC_URL/api/auth/oidc/callback` |
 | `OIDC_SCOPES` | Angefragte Scopes (`openid` wird immer ergänzt) | `openid profile email groups` |
 | `OIDC_ALLOWED_GROUPS` | Kommagetrennte Gruppen aus dem `groups`-Claim, die Zugriff erhalten | leer (alle Konten) |
@@ -529,12 +530,26 @@ Datenbank gespeichert noch protokolliert. Die Endpunkte des Anbieters werden üb
 3. Bei nativer Installation `npx prisma migrate deploy` ausführen, dann den Server
    neu starten.
 
+**Ohne `OIDC_ALLOWED_GROUPS` erhält jedes Konto, das sich beim Anbieter für diesen
+Client anmelden darf, vollen Zugriff auf Oberfläche und Einstellungen.** Bei einem
+Anbieter mit mehreren Konten deshalb die Gruppen setzen oder den Zugriff auf den
+Client beim Anbieter einschränken.
+
+Manche Anbieter akzeptieren am Token-Endpunkt nur die Methode, die beim Client
+eingetragen ist. Authelia verwendet dafür standardmäßig `client_secret_basic`; dann
+`OIDC_TOKEN_AUTH_METHOD=client_secret_basic` setzen oder in Authelia beim Client
+`token_endpoint_auth_method: client_secret_post` eintragen.
+
 Ablauf und Verhalten:
 
 - Ohne gültige Sitzung leitet jede Seite direkt zum Anbieter weiter; nach der
   Anmeldung geht es zur ursprünglich aufgerufenen Seite zurück. Mit
   `OIDC_AUTO_REDIRECT=false` erscheint stattdessen die Anmeldeseite mit einer
   Schaltfläche für Single Sign-on.
+- Die Anmeldung läuft immer über die Adresse aus `OIDC_REDIRECT_URL` bzw.
+  `AUTH_PUBLIC_URL`. Wer RundfunkArr über eine andere Adresse öffnet, etwa die
+  IP-Adresse im lokalen Netz, wird zuerst dorthin weitergeleitet und bleibt nach der
+  Anmeldung dort.
 - Verwendet wird der Authorization Code Flow mit PKCE, `state` und `nonce`.
   Das ID-Token wird auf Aussteller, Audience, Ablauf und Signatur (JWKS des
   Anbieters) geprüft. Die Sitzung entspricht der des Anmeldeformulars
@@ -547,8 +562,9 @@ Ablauf und Verhalten:
 - Abmelden beendet die lokale Sitzung und, wenn der Anbieter einen
   `end_session_endpoint` anbietet, auch die Sitzung beim Anbieter.
 - Das Anmeldeformular bleibt als Ausweichweg unter `/login` nutzbar, falls es
-  aktiviert ist. `OIDC_DISABLE_PASSWORD_LOGIN=true` schaltet es ab und beendet
-  bestehende Passwort-Sitzungen.
+  aktiviert ist. `OIDC_DISABLE_PASSWORD_LOGIN=true` schaltet es ab. Bestehende
+  Passwort-Sitzungen werden abgewiesen, solange die Variable gesetzt ist; ohne sie
+  gelten sie bis zu ihrem Ablauf wieder.
 - Sonarr, Radarr und Prowlarr sind nicht betroffen: Newznab (`/api/newznab`),
   SABnzbd (`/api`, `/api/download`) und signierte NZB-Links funktionieren weiterhin
   ausschließlich mit dem Integrationsschlüssel. `/api/health` bleibt öffentlich.
@@ -557,8 +573,10 @@ Ablauf und Verhalten:
   Wert unter **Einstellungen → Allgemein → Sicherheit** abrufen und in den
   verbundenen Anwendungen eintragen.
 - Die Sicherheitseinstellungen zeigen den OIDC-Zustand (Aussteller, erlaubte
-  Gruppen, Optionen) schreibgeschützt an. Ist die Konfiguration unvollständig, bleibt
-  die Oberfläche gesperrt und die Anmeldeseite nennt den Fehler.
+  Gruppen, Optionen) schreibgeschützt an. Ist die Konfiguration unvollständig, nennen
+  Anmeldeseite und Einstellungen den Fehler. Single Sign-on ist dann nicht verfügbar;
+  eine neue Anmeldung ist nur mit dem Anmeldeformular möglich, falls es aktiviert und
+  nicht durch `OIDC_DISABLE_PASSWORD_LOGIN` abgeschaltet ist.
 
 ### Web-Oberfläche
 
