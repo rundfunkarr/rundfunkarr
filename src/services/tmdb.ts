@@ -233,16 +233,16 @@ async function processShowData(
       },
     });
 
-    for (const ep of episodes) {
-      await tx.tvdbEpisode.create({
-        data: {
+    if (episodes.length > 0) {
+      await tx.tvdbEpisode.createMany({
+        data: episodes.map((ep) => ({
           seriesId: tvdbId,
           name: ep.name,
           aired: ep.aired,
           runtime: ep.runtime,
           seasonNumber: ep.seasonNumber,
           episodeNumber: ep.episodeNumber,
-        },
+        })),
       });
     }
   });

@@ -8,13 +8,13 @@ import {
   searchMulti,
 } from "./tmdb";
 
-const { fetchWithRetry, getSetting, findUnique, txCreateSeries, txCreateEpisode, transaction } =
+const { fetchWithRetry, getSetting, findUnique, txCreateSeries, txCreateEpisodes, transaction } =
   vi.hoisted(() => ({
     fetchWithRetry: vi.fn(),
     getSetting: vi.fn(),
     findUnique: vi.fn(),
     txCreateSeries: vi.fn(),
-    txCreateEpisode: vi.fn(),
+    txCreateEpisodes: vi.fn(),
     transaction: vi.fn(),
   }));
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   transaction.mockImplementation(async (callback) =>
     callback({
       tvdbSeries: { deleteMany: vi.fn(), create: txCreateSeries },
-      tvdbEpisode: { deleteMany: vi.fn(), create: txCreateEpisode },
+      tvdbEpisode: { deleteMany: vi.fn(), createMany: txCreateEpisodes },
     })
   );
   replies = new Map();
@@ -184,7 +184,20 @@ describe("getShowInfoByTvdbId", () => {
     expect(txCreateSeries).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: 79890, germanName: "SOKO Kitzbühel", aliases: "[]" }),
     });
-    expect(txCreateEpisode).toHaveBeenCalledTimes(3);
+    expect(txCreateEpisodes).toHaveBeenCalledTimes(1);
+    expect(txCreateEpisodes).toHaveBeenCalledWith({
+      data: result?.episodes.map((ep) => ({ ...ep, seriesId: 79890 })),
+    });
+  });
+
+  it("skips the batch insert when there are no episodes", async () => {
+    stubShow({ seasons: [] });
+
+    const result = await getShowInfoByTvdbId(79890);
+
+    expect(result?.episodes).toEqual([]);
+    expect(txCreateSeries).toHaveBeenCalledTimes(1);
+    expect(txCreateEpisodes).not.toHaveBeenCalled();
   });
 
   it("keeps the other seasons when a single season request fails", async () => {
