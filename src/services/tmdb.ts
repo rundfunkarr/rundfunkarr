@@ -136,7 +136,7 @@ async function fetchAndCacheSeriesData(tvdbId: number, apiKey: string): Promise<
     }
 
     const findData: TmdbFindResult = await findResponse.json();
-    return processShowData(tvdbId, findData, apiKey);
+    return await processShowData(tvdbId, findData, apiKey);
   } catch (error) {
     log.error("Error fetching data:", error);
     return null;
@@ -216,36 +216,13 @@ async function processShowData(
 
   log.debug(`Loaded ${episodes.length} episodes for "${details.name}"`);
 
-  const cacheExpiry = new Date();
-  cacheExpiry.setDate(cacheExpiry.getDate() + 7);
-
-  await prisma.$transaction(async (tx) => {
-    await tx.tvdbEpisode.deleteMany({ where: { seriesId: tvdbId } });
-    await tx.tvdbSeries.deleteMany({ where: { id: tvdbId } });
-
-    await tx.tvdbSeries.create({
-      data: {
-        id: tvdbId,
-        name: details.name,
-        germanName: germanName,
-        aliases: JSON.stringify([]),
-        expiresAt: cacheExpiry,
-      },
-    });
-
-    for (const ep of episodes) {
-      await tx.tvdbEpisode.create({
-        data: {
-          seriesId: tvdbId,
-          name: ep.name,
-          aired: ep.aired,
-          runtime: ep.runtime,
-          seasonNumber: ep.seasonNumber,
-          episodeNumber: ep.episodeNumber,
-        },
-      });
-    }
-  });
+  // The database only caches the lookup, so a failed write must not discard the
+  // fetched data and fail the whole search.
+  try {
+    await cacheSeries(tvdbId, details.name, germanName, episodes);
+  } catch (error) {
+    log.warn(`Could not cache "${details.name}" in the database:`, error);
+  }
 
   const tvdbData: TvdbData = {
     id: tvdbId,
@@ -259,6 +236,40 @@ async function processShowData(
   tvdbCache.set(cacheKey, tvdbData);
 
   return tvdbData;
+}
+
+async function cacheSeries(
+  tvdbId: number,
+  name: string,
+  germanName: string,
+  episodes: TvdbEpisode[]
+): Promise<void> {
+  const expiresAt = new Date();
+  expiresAt.setDate(expiresAt.getDate() + 7);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.tvdbEpisode.deleteMany({ where: { seriesId: tvdbId } });
+    await tx.tvdbSeries.deleteMany({ where: { id: tvdbId } });
+
+    await tx.tvdbSeries.create({
+      data: { id: tvdbId, name, germanName, aliases: JSON.stringify([]), expiresAt },
+    });
+
+    // Insert in one batch: daily soaps have thousands of episodes, and one query
+    // per episode exceeds the transaction timeout on slow disks.
+    if (episodes.length > 0) {
+      await tx.tvdbEpisode.createMany({
+        data: episodes.map((ep) => ({
+          seriesId: tvdbId,
+          name: ep.name,
+          aired: ep.aired,
+          runtime: ep.runtime,
+          seasonNumber: ep.seasonNumber,
+          episodeNumber: ep.episodeNumber,
+        })),
+      });
+    }
+  });
 }
 
 // ============== MOVIE FUNCTIONS ==============

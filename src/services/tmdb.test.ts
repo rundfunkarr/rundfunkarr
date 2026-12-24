@@ -8,13 +8,13 @@ import {
   searchMulti,
 } from "./tmdb";
 
-const { fetchWithRetry, getSetting, findUnique, txCreateSeries, txCreateEpisode, transaction } =
+const { fetchWithRetry, getSetting, findUnique, txCreateSeries, txCreateEpisodes, transaction } =
   vi.hoisted(() => ({
     fetchWithRetry: vi.fn(),
     getSetting: vi.fn(),
     findUnique: vi.fn(),
     txCreateSeries: vi.fn(),
-    txCreateEpisode: vi.fn(),
+    txCreateEpisodes: vi.fn(),
     transaction: vi.fn(),
   }));
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   transaction.mockImplementation(async (callback) =>
     callback({
       tvdbSeries: { deleteMany: vi.fn(), create: txCreateSeries },
-      tvdbEpisode: { deleteMany: vi.fn(), create: txCreateEpisode },
+      tvdbEpisode: { deleteMany: vi.fn(), createMany: txCreateEpisodes },
     })
   );
   replies = new Map();
@@ -184,7 +184,41 @@ describe("getShowInfoByTvdbId", () => {
     expect(txCreateSeries).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: 79890, germanName: "SOKO Kitzbühel", aliases: "[]" }),
     });
-    expect(txCreateEpisode).toHaveBeenCalledTimes(3);
+    expect(txCreateEpisodes).toHaveBeenCalledTimes(1);
+    expect(txCreateEpisodes).toHaveBeenCalledWith({
+      data: result?.episodes.map((ep) => ({ seriesId: 79890, ...ep })),
+    });
+  });
+
+  it("does not insert episodes for a show without any", async () => {
+    stubShow({ seasons: [] });
+
+    expect((await getShowInfoByTvdbId(79890))?.episodes).toEqual([]);
+    expect(txCreateSeries).toHaveBeenCalledTimes(1);
+    expect(txCreateEpisodes).not.toHaveBeenCalled();
+  });
+
+  it("still returns the show when it cannot be written to the database", async () => {
+    stubShow();
+    transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    const result = await getShowInfoByTvdbId(79890);
+
+    expect(result?.germanName).toBe("SOKO Kitzbühel");
+    expect(result?.episodes).toHaveLength(3);
+
+    fetchWithRetry.mockClear();
+    expect(await getShowInfoByTvdbId(79890)).toEqual(result);
+    expect(fetchWithRetry).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the show details cannot be fetched", async () => {
+    stubShow();
+    replies.set(details, () => {
+      throw new Error("socket hang up");
+    });
+
+    expect(await getShowInfoByTvdbId(79890)).toBeNull();
   });
 
   it("keeps the other seasons when a single season request fails", async () => {
